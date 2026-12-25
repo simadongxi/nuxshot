@@ -13,6 +13,7 @@ pub mod linux_desktop;
 pub mod linux_legacy;
 pub mod linux_portal;
 pub mod linux_shortcuts;
+pub mod linux_tray;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod plugins;

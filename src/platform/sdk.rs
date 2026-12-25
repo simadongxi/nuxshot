@@ -28,6 +28,11 @@ pub trait DesktopServices: Send + Sync {
     fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError>;
     fn open_path(&self, path: &Path) -> Result<(), PlatformError>;
 }
+
+pub trait TrayProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn start(&self) -> Result<Box<dyn std::any::Any + Send>, PlatformError>;
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryPolicy {
     pub timeout: Duration,

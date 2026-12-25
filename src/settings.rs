@@ -180,7 +180,11 @@ pub fn run(background: bool) -> Result<()> {
         return Ok(());
     }
     let _hold = app.hold();
-    let tray = tray::spawn().map_err(|error| eprintln!("{error:#}")).ok();
+    use crate::platform::sdk::TrayProvider;
+    let tray = crate::platform::linux_tray::StatusNotifierTray
+        .start()
+        .map_err(|error| eprintln!("{error}"))
+        .ok();
     let window = gtk::Window::builder()
         .title("NuxShot 控制中心")
         .icon_name("nuxshot")
