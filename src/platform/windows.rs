@@ -76,7 +76,10 @@ fn capture_script(request: &CaptureRequest, path: &str) -> String {
         CaptureTarget::Area(rect) => format!("$x={}; $y={}; $w={}; $h={}", rect.x.round(), rect.y.round(), rect.w.round().max(1.), rect.h.round().max(1.)),
         CaptureTarget::Window(_) => "$sig='using System; using System.Runtime.InteropServices; public static class NuxShotWin { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out RECT r); public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } }'; Add-Type $sig; $r=New-Object NuxShotWin+RECT; [NuxShotWin]::GetWindowRect([NuxShotWin]::GetForegroundWindow(), [ref]$r) | Out-Null; $x=$r.Left; $y=$r.Top; $w=$r.Right-$r.Left; $h=$r.Bottom-$r.Top".to_owned(),
     };
-    format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; {}; if ($w -le 0 -or $h -le 0) {{ throw 'invalid capture bounds' }}; $bmp=New-Object Drawing.Bitmap $w,$h; $g=[Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x,$y,0,0,$bmp.Size); $bmp.Save(\"{}\",[Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()", bounds, path)
+    format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; {}; if ($w -le 0 -or $h -le 0) {{ throw 'invalid capture bounds' }}; $bmp=New-Object Drawing.Bitmap $w,$h; $g=[Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x,$y,0,0,$bmp.Size); $bmp.Save(\"{}\",[Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()",
+        bounds, path
+    )
 }
 
 pub struct WindowsCapture;
@@ -85,14 +88,16 @@ impl CaptureProvider for WindowsCapture {
         "windows-gdi-capture"
     }
     fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
-        let json = powershell_output("Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::AllScreens | ForEach-Object { [PSCustomObject]@{ id=$_.DeviceName; name=$_.DeviceName; x=$_.Bounds.Left; y=$_.Bounds.Top; w=$_.Bounds.Width; h=$_.Bounds.Height; scale=1.0 } } | ConvertTo-Json -Compress")?;
+        let json = powershell_output(
+            "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::AllScreens | ForEach-Object { [PSCustomObject]@{ id=$_.DeviceName; name=$_.DeviceName; x=$_.Bounds.Left; y=$_.Bounds.Top; w=$_.Bounds.Width; h=$_.Bounds.Height; scale=1.0 } } | ConvertTo-Json -Compress",
+        )?;
         let values: Vec<Value> = match serde_json::from_str(&json) {
             Ok(Value::Array(values)) => values,
             Ok(value) => vec![value],
             Err(error) => {
                 return Err(PlatformError::Unavailable(format!(
                     "invalid display list: {error}"
-                )))
+                )));
             }
         };
         values
@@ -137,7 +142,9 @@ impl ClipboardProvider for WindowsClipboard {
         let file =
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         let path = ps_quote(&file.path().to_string_lossy());
-        powershell_status(&format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; if ([Windows.Forms.Clipboard]::ContainsImage()) {{ [Windows.Forms.Clipboard]::GetImage().Save(\"{path}\",[Drawing.Imaging.ImageFormat]::Png) }}"))?;
+        powershell_status(&format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; if ([Windows.Forms.Clipboard]::ContainsImage()) {{ [Windows.Forms.Clipboard]::GetImage().Save(\"{path}\",[Drawing.Imaging.ImageFormat]::Png) }}"
+        ))?;
         if file
             .path()
             .metadata()
@@ -154,7 +161,9 @@ impl ClipboardProvider for WindowsClipboard {
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         super::image::save_png(image, file.path())?;
         let path = ps_quote(&file.path().to_string_lossy());
-        powershell_status(&format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img=[Drawing.Image]::FromFile(\"{path}\"); [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"))
+        powershell_status(&format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img=[Drawing.Image]::FromFile(\"{path}\"); [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+        ))
     }
     fn write_text(&self, value: &str) -> Result<(), PlatformError> {
         powershell_status(&format!("Set-Clipboard -Value \"{}\"", ps_quote(value)))
@@ -227,12 +236,21 @@ while ([NuxShotHotkeys]::GetMessage([ref]$message, [IntPtr]::Zero, 0, 0) -gt 0) 
             definitions.join("; ")
         );
         let child = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| PlatformError::Unavailable(format!("RegisterHotKey unavailable: {error}")))?;
+            .map_err(|error| {
+                PlatformError::Unavailable(format!("RegisterHotKey unavailable: {error}"))
+            })?;
         let mut process = self
             .process
             .lock()
@@ -269,7 +287,11 @@ impl DesktopServices for WindowsDesktop {
         })
     }
     fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError> {
-        powershell_status(&format!("Add-Type -AssemblyName System.Windows.Forms; $n=New-Object Windows.Forms.NotifyIcon; $n.Icon=[Drawing.SystemIcons]::Information; $n.Visible=$true; $n.ShowBalloonTip(3000,\"{}\",\"{}\",[Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Seconds 3; $n.Dispose()", ps_quote(title), ps_quote(body)))
+        powershell_status(&format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $n=New-Object Windows.Forms.NotifyIcon; $n.Icon=[Drawing.SystemIcons]::Information; $n.Visible=$true; $n.ShowBalloonTip(3000,\"{}\",\"{}\",[Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Seconds 3; $n.Dispose()",
+            ps_quote(title),
+            ps_quote(body)
+        ))
     }
     fn open_path(&self, path: &Path) -> Result<(), PlatformError> {
         powershell_status(&format!(

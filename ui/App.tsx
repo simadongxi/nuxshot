@@ -46,7 +46,7 @@ const message = signal("");
 const warning = signal("");
 const error = signal("");
 const saving = signal(false);
-const busyAction = signal<LaunchCommand | "">("");
+const busyAction = signal("");
 const names = ["通用", "截图与标注", "贴图与识别", "长截图", "快捷键"];
 const quickActions: { title: string; command: LaunchCommand }[] = [
   { title: "区域截图", command: "capture" },
@@ -118,7 +118,8 @@ async function launch(command: LaunchCommand) {
   if (busyAction()) return;
   busyAction.set(command);
   error.set("");
-  const title = quickActions.find((item) => item.command === command)?.title ?? command;
+  const title =
+    quickActions.find((item) => item.command === command)?.title ?? command;
   message.set("正在启动 " + title);
   try {
     await api.launch(command);

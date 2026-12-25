@@ -2,29 +2,25 @@
 
 //! Host-owned provider composition and backend selection.
 
+#[cfg(target_os = "macos")]
+use super::macos::{MacOsCapture, MacOsClipboard, MacOsDesktop, MacOsShortcuts, MacOsTray};
+#[cfg(windows)]
+use super::windows::{
+    WindowsCapture, WindowsClipboard, WindowsDesktop, WindowsShortcuts, WindowsTray,
+};
 use super::{
     core::{
         Capability, CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PlatformError,
         SessionKind,
     },
-    #[cfg(target_os = "linux")]
-    linux_clipboard::LinuxClipboard,
-    #[cfg(target_os = "linux")]
-    linux_desktop::LegacyLinuxDesktop,
-    #[cfg(target_os = "linux")]
-    linux_legacy::LegacyLinuxCapture,
-    #[cfg(target_os = "linux")]
-    linux_portal::PortalCapture,
-    #[cfg(target_os = "linux")]
-    linux_shortcuts::KdeGlobalShortcuts,
-    #[cfg(target_os = "linux")]
-    linux_tray::StatusNotifierTray,
-    #[cfg(windows)]
-    windows::{WindowsCapture, WindowsClipboard, WindowsDesktop, WindowsShortcuts, WindowsTray},
-    #[cfg(target_os = "macos")]
-    macos::{MacOsCapture, MacOsClipboard, MacOsDesktop, MacOsShortcuts, MacOsTray},
     plugins::CapabilityGrant,
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
+};
+#[cfg(target_os = "linux")]
+use super::{
+    linux_clipboard::LinuxClipboard, linux_desktop::LegacyLinuxDesktop,
+    linux_legacy::LegacyLinuxCapture, linux_portal::PortalCapture,
+    linux_shortcuts::KdeGlobalShortcuts, linux_tray::StatusNotifierTray,
 };
 use std::{path::Path, sync::OnceLock};
 #[cfg(target_os = "linux")]

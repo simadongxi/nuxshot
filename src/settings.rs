@@ -66,9 +66,8 @@ fn start_worker(host: &HostChannel, initial: Settings) {
             let Some(connection) = connection.as_ref() else {
                 return Err(anyhow::anyhow!("快捷键 D-Bus 连接未建立"));
             };
-            let provider = crate::platform::linux_shortcuts::KdeGlobalShortcuts::new(
-                connection.clone(),
-            );
+            let provider =
+                crate::platform::linux_shortcuts::KdeGlobalShortcuts::new(connection.clone());
             let bindings = shortcuts::bindings(settings)?;
             use crate::platform::sdk::ShortcutProvider;
             provider

@@ -26,13 +26,7 @@ export type Preferences = {
 export type Settings = { preferences: Preferences; shortcuts: string[] };
 export type SaveResult = { settings: Settings; warning: string };
 export type LaunchCommand =
-  | "capture"
-  | "delay"
-  | "window"
-  | "full"
-  | "pin"
-  | "pictures"
-  | "kde";
+  "capture" | "delay" | "window" | "full" | "pin" | "pictures" | "kde";
 
 export function updatePreference<K extends keyof Preferences>(
   settings: Settings,

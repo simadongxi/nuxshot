@@ -88,8 +88,7 @@ use serde_json::json;
 pub fn frontend(source: &str) -> App {
     let policy = Policy {
         declared: Some(
-            nsh_core::access::Capabilities::from_json(&json!({"host":true}))
-                .unwrap_or_default(),
+            nsh_core::access::Capabilities::from_json(&json!({"host":true})).unwrap_or_default(),
         ),
         ..Default::default()
     };

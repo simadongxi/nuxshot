@@ -57,9 +57,7 @@ function Preview() {
           />
         ) : frame().status === "error" ? (
           <View class="flex-1 items-center justify-center gap-2">
-            <Text class="text-sm font-semibold text-[#ff8b8b]">
-              长截图失败
-            </Text>
+            <Text class="text-sm font-semibold text-[#ff8b8b]">长截图失败</Text>
             <Text class="text-xs text-[#bac7db]">
               {frame().error || "请重试或缩小滚动区域"}
             </Text>

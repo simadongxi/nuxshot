@@ -4,7 +4,7 @@ use crate::{
     platform,
     window::{self, Event, Window},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use std::time::{Duration, Instant};
 
 // Look for the same content in successive frames. Matching two separated

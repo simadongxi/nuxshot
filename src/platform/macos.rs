@@ -5,9 +5,7 @@ use super::{
         CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError,
         Point, Rect, ShortcutBinding, UserPaths,
     },
-    sdk::{
-        CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider,
-    },
+    sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
 };
 use std::{
     env,
@@ -35,14 +33,17 @@ fn macos_display_list() -> Result<Vec<DisplayInfo>, PlatformError> {
     let output = Command::new("system_profiler")
         .args(["SPDisplaysDataType", "-json"])
         .output()
-        .map_err(|error| PlatformError::Unavailable(format!("system_profiler unavailable: {error}")))?;
+        .map_err(|error| {
+            PlatformError::Unavailable(format!("system_profiler unavailable: {error}"))
+        })?;
     if !output.status.success() {
         return Err(PlatformError::Unavailable(
             "macOS display enumeration failed".into(),
         ));
     }
-    let root: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| PlatformError::Unavailable(format!("invalid display metadata: {error}")))?;
+    let root: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        PlatformError::Unavailable(format!("invalid display metadata: {error}"))
+    })?;
     let displays = root
         .get("SPDisplaysDataType")
         .and_then(serde_json::Value::as_array)
@@ -299,7 +300,9 @@ app's run()
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| PlatformError::Unavailable(format!("macOS tray unavailable: {error}")))?;
+            .map_err(|error| {
+                PlatformError::Unavailable(format!("macOS tray unavailable: {error}"))
+            })?;
         Ok(Box::new(child) as Box<dyn std::any::Any + Send>)
     }
 }
