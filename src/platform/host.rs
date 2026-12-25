@@ -37,6 +37,18 @@ pub enum CaptureAction {
 }
 
 impl CaptureService {
+    pub fn from_provider(
+        provider: Box<dyn CaptureProvider>,
+        grant: CapabilityGrant,
+        selection: BackendSelection,
+    ) -> Self {
+        Self {
+            provider,
+            grant,
+            selection,
+        }
+    }
+
     pub fn linux() -> Self {
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             && let Ok(provider) = PortalCapture::connect()
@@ -140,6 +152,62 @@ mod tests {
         assert_eq!(
             select_capture_backend(SessionKind::X11, true).id,
             "linux-legacy"
+        );
+    }
+
+    #[test]
+    fn execute_maps_business_action_to_contract_target() {
+        use super::super::core::Rect;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingProvider(Arc<Mutex<Option<CaptureTarget>>>);
+        impl CaptureProvider for RecordingProvider {
+            fn id(&self) -> &'static str {
+                "recording"
+            }
+            fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+                Ok(Vec::new())
+            }
+            fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+                *self.0.lock().unwrap() = Some(request.target);
+                Ok(CapturedFrame {
+                    pixels: super::super::core::PixelBuffer {
+                        width: 1,
+                        height: 1,
+                        rgba: vec![0; 4],
+                    },
+                    origin: super::super::core::Point::default(),
+                    scale: 1.,
+                    source: "test".into(),
+                })
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(None));
+        let service = CaptureService::from_provider(
+            Box::new(RecordingProvider(seen.clone())),
+            CapabilityGrant::allow([Capability::ScreenCapture]),
+            BackendSelection {
+                id: "recording",
+                reason: "contract test",
+            },
+        );
+        service
+            .execute(CaptureAction::Area(Rect {
+                x: 1.,
+                y: 2.,
+                w: 3.,
+                h: 4.,
+            }))
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some(CaptureTarget::Area(Rect {
+                x: 1.,
+                y: 2.,
+                w: 3.,
+                h: 4.
+            }))
         );
     }
 }
