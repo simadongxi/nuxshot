@@ -8,6 +8,7 @@ pub mod contracts;
 pub mod core;
 pub mod host;
 mod linux;
+pub mod linux_desktop;
 pub mod linux_legacy;
 pub mod plugins;
 pub mod sdk;

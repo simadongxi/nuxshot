@@ -1,4 +1,4 @@
-use crate::{capture, graphics::Image};
+use crate::{capture, graphics::Image, platform::sdk::DesktopServices};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{CStr, c_void},
@@ -10,17 +10,7 @@ use std::{
 use tempfile::{Builder, NamedTempFile};
 
 pub fn notify(message: &str) {
-    if let Ok(mut child) = Command::new("notify-send")
-        .args([
-            "-a", "NuxShot", "-i", "nuxshot", "-t", "2800", "NuxShot", message,
-        ])
-        .spawn()
-    {
-        // A missing notification daemon may take seconds to time out.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
+    let _ = crate::platform::linux_desktop::LegacyLinuxDesktop.notify("NuxShot", message);
 }
 pub fn success(message: &str) {
     if crate::preferences::current().notifications {
@@ -33,14 +23,10 @@ pub fn directory() -> Result<PathBuf> {
         std::fs::create_dir_all(configured)?;
         return Ok(configured.clone());
     }
-    let dir = Command::new("xdg-user-dir")
-        .arg("PICTURES")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-        .filter(|p| p.is_absolute())
-        .unwrap_or(PathBuf::from(std::env::var_os("HOME").context("未设置 HOME")?).join("Pictures"))
+    let dir = crate::platform::linux_desktop::LegacyLinuxDesktop
+        .paths()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .pictures_dir
         .join("NuxShot");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -224,9 +210,7 @@ pub fn stdin_image() -> Result<Image> {
     Image::load(f.path())
 }
 pub fn open(path: &Path) -> Result<()> {
-    ensure!(
-        Command::new("xdg-open").arg(path).status()?.success(),
-        "无法打开目录"
-    );
-    Ok(())
+    crate::platform::linux_desktop::LegacyLinuxDesktop
+        .open_path(path)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
