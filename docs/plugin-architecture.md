@@ -388,9 +388,12 @@ The first contract slice is now present in `src/platform/`:
 - `contracts.rs` defines data-only capture, clipboard, shortcut and desktop
   service contracts plus `PlatformServices`.
 - `linux.rs` owns Linux session detection and backend status reporting.
+- `linux_legacy.rs` adapts the existing X11/KWin capture path to
+  `CaptureProvider`, including display, window, area and desktop requests.
 - `settings.rs` consumes the host-facing status instead of implementing session
   detection itself.
 
-The legacy Linux providers are still behind the boundary and remain the next
-migration step. This keeps the change behavior-preserving while making the
-interface compile-tested and ready for provider injection.
+The remaining Linux services (clipboard, shortcuts, tray and notifications) are
+still being migrated behind the same host boundary. This keeps each change
+behavior-preserving while making the provider contracts compile-tested and
+ready for portal and native-platform implementations.
