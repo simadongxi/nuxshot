@@ -6,5 +6,6 @@
 
 pub mod contracts;
 mod linux;
+pub mod linux_legacy;
 
 pub use linux::current_status;
