@@ -22,17 +22,26 @@ pub fn current_status(tray: bool) -> Value {
         env::var_os("DISPLAY").is_some(),
         env::var("XDG_SESSION_TYPE").ok().as_deref(),
     );
-    let (session_name, capture) = match session {
-        SessionKind::Wayland => ("Wayland", "xdg-desktop-portal（首选）/ legacy 回退"),
-        SessionKind::X11 => ("X11", "X11 桌面 / KWin 窗口截图"),
-        SessionKind::Unknown => ("未知会话", "自动探测"),
+    let (session_name, capture, backend) = match session {
+        SessionKind::Wayland => (
+            "Wayland",
+            "xdg-desktop-portal（首选）/ legacy 回退",
+            "linux-portal",
+        ),
+        SessionKind::X11 => ("X11", "X11 桌面 / KWin 窗口截图", "linux-legacy"),
+        SessionKind::Unknown => ("未知会话", "自动探测", "待探测"),
     };
     json!({
         "session": session_name,
         "capture": capture,
+        "capture_backend": backend,
         "shortcuts": "KDE KGlobalAccel（可选）",
         "tray": if tray { "StatusNotifierItem" } else { "未检测到托盘" },
         "architecture": "Linux host（可插拔改造中）"
+        ,"capabilities": [
+            "screen-capture", "window-capture", "clipboard",
+            "global-shortcuts", "notifications", "tray", "filesystem"
+        ]
     })
 }
 

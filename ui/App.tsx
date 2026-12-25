@@ -17,9 +17,11 @@ type HostApi = {
 type PlatformStatus = {
   session: string;
   capture: string;
+  capture_backend?: string;
   shortcuts: string;
   tray: string;
   architecture: string;
+  capabilities?: string[];
 };
 const params = host.params as {
   settings: Settings;
@@ -42,7 +44,9 @@ const page = signal(0);
 const revision = signal(0);
 const message = signal("");
 const warning = signal("");
+const error = signal("");
 const saving = signal(false);
+const busyAction = signal<LaunchCommand | "">("");
 const names = ["通用", "截图与标注", "贴图与识别", "长截图", "快捷键"];
 const quickActions: { title: string; command: LaunchCommand }[] = [
   { title: "区域截图", command: "capture" },
@@ -81,6 +85,7 @@ function change<K extends keyof Preferences>(key: K, value: Preferences[K]) {
   draft.set(updatePreference(draft(), key, value));
   revision.set(revision() + 1);
   message.set("有未保存的修改");
+  error.set("");
 }
 async function save() {
   const submitted = draft();
@@ -88,27 +93,42 @@ async function save() {
   saving.set(true);
   try {
     const result = await api.save(submitted);
-    warning.set(result.warning);
+    warning.set(result.warning || "");
+    error.set("");
     if (acceptsSaveResult(submittedRevision, revision())) {
       draft.set(result.settings);
       message.set("设置已保存");
     }
-  } catch (error: unknown) {
-    message.set(errorText(error));
+  } catch (reason: unknown) {
+    error.set(errorText(reason));
+    message.set("保存失败，请检查设置后重试");
   } finally {
     saving.set(false);
   }
 }
 async function chooseFolder() {
-  const path = await api.chooseDirectory();
-  if (path) change("directory", path);
+  try {
+    const path = await api.chooseDirectory();
+    if (path) change("directory", path);
+  } catch (reason: unknown) {
+    error.set(errorText(reason));
+  }
 }
-function launch(command: LaunchCommand) {
-  api
-    .launch(command)
-    .catch((error: unknown) =>
-      message.set(errorText(error)),
-    );
+async function launch(command: LaunchCommand) {
+  if (busyAction()) return;
+  busyAction.set(command);
+  error.set("");
+  const title = quickActions.find((item) => item.command === command)?.title ?? command;
+  message.set("正在启动 " + title);
+  try {
+    await api.launch(command);
+    message.set("已启动 " + title);
+  } catch (reason: unknown) {
+    error.set(errorText(reason));
+    message.set("操作失败，请稍后重试");
+  } finally {
+    busyAction.set("");
+  }
 }
 
 const row =
@@ -189,6 +209,13 @@ function PlatformCard() {
           </Text>
         </View>
       </View>
+      {platform.capture_backend ? (
+        <View class="rounded-lg bg-[#f3f4ff] px-3 py-2">
+          <Text class="text-xs text-[#4338ca]">
+            {"实际截图后端 · " + platform.capture_backend}
+          </Text>
+        </View>
+      ) : null}
       <View class="flex-row gap-4">
         <View class="flex-1 gap-1">
           <Text class="text-xs uppercase text-[#94a3b8]">截图</Text>
@@ -209,6 +236,11 @@ function PlatformCard() {
           <Text class="text-xs text-[#475569]">{platform.architecture}</Text>
         </View>
       </View>
+      {platform.capabilities?.length ? (
+        <Text class={quiet}>
+          {"可用能力 " + platform.capabilities.length + " 项"}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -260,7 +292,7 @@ function Capture() {
         <View class="flex-row gap-2">
           {colors.map((color, i) => (
             <Button
-              accessibilityLabel={color}
+              accessibilityLabel={"标注颜色 " + (i + 1)}
               class="rounded-full p-[3px] border-2"
               style={{ borderColor: prefs().ink === i ? "#5145ee" : "#edf0f6" }}
               onPress={() => change("ink", i)}
@@ -350,6 +382,7 @@ function Shortcuts() {
               shortcuts[i] = value;
               draft.set({ ...draft(), shortcuts });
               message.set("有未保存的修改");
+              error.set("");
             }}
           />
         </View>
@@ -377,6 +410,7 @@ function App() {
         {names.map((name, i) => (
           <Button
             testID={"page-" + i}
+            accessibilityLabel={"设置页 " + name}
             class={
               "h-11 justify-center rounded-xl px-4 hover:bg-[#f1f3fb] " +
               (page() === i ? active : "")
@@ -401,9 +435,11 @@ function App() {
         <Text class={quiet}>{"NuxShot  " + params.version}</Text>
       </View>
       <View class="flex-1 p-6 gap-4">
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center gap-2" accessibilityLabel="快速操作">
           {quickActions.map(({ title, command }, i) => (
             <Button
+              accessibilityLabel={title}
+              disabled={!!busyAction()}
               class={
                 "flex-1 h-10 items-center justify-center rounded-xl active:opacity-70 " +
                 (i === 0
@@ -415,7 +451,7 @@ function App() {
               <Text
                 class={i === 0 ? "text-sm font-semibold text-white" : label}
               >
-                {title}
+                {busyAction() === command ? "启动中…" : title}
               </Text>
             </Button>
           ))}
@@ -445,6 +481,14 @@ function App() {
             <Text class="text-xs text-[#a16207]">{warning()}</Text>
           </View>
         ) : null}
+        {error() ? (
+          <View
+            class="rounded-lg border border-[#f3b4b4] bg-[#fff1f1] px-3 py-2"
+            accessibilityLabel="错误信息"
+          >
+            <Text class="text-xs text-[#b42318]">{error()}</Text>
+          </View>
+        ) : null}
         <View class="flex-row items-center gap-2">
           <Text class={quiet + " flex-1"}>{message() || "所有设置已保存"}</Text>
           <Button
@@ -454,6 +498,7 @@ function App() {
               draft.set(params.defaults);
               revision.set(revision() + 1);
               message.set("已恢复所有默认值，保存后生效");
+              error.set("");
             }}
           >
             <Text class={quiet}>恢复默认</Text>
