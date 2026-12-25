@@ -4,6 +4,8 @@
 pub mod contracts;
 #[path = "platform/core.rs"]
 pub mod core;
+#[path = "platform/image.rs"]
+pub mod image;
 #[path = "platform/host.rs"]
 pub mod host;
 #[path = "platform/plugins.rs"]

@@ -7,7 +7,6 @@ use super::{
     },
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
 };
-use crate::graphics::Image;
 use serde_json::Value;
 use std::{
     env,
@@ -61,9 +60,9 @@ fn powershell_output(script: &str) -> Result<String, PlatformError> {
     }
 }
 fn frame(path: &Path, source: &str) -> Result<CapturedFrame, PlatformError> {
-    let image = Image::load(path).map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+    let pixels = super::image::load_png(path)?;
     Ok(CapturedFrame {
-        pixels: PixelBuffer::new(image.w as u32, image.h as u32, image.pixels().to_vec())?,
+        pixels,
         origin: super::core::Point::default(),
         scale: 1.,
         source: source.into(),
@@ -153,10 +152,7 @@ impl ClipboardProvider for WindowsClipboard {
     fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError> {
         let file =
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?
-            .save(file.path())
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        super::image::save_png(image, file.path())?;
         let path = ps_quote(&file.path().to_string_lossy());
         powershell_status(&format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img=[Drawing.Image]::FromFile(\"{path}\"); [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"))
     }

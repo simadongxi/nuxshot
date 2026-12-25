@@ -9,7 +9,6 @@ use super::{
         CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider,
     },
 };
-use crate::graphics::Image;
 use std::{
     env,
     io::Write,
@@ -20,9 +19,9 @@ use std::{
 use tempfile::NamedTempFile;
 
 fn frame(path: &Path, source: &str) -> Result<CapturedFrame, PlatformError> {
-    let image = Image::load(path).map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+    let pixels = super::image::load_png(path)?;
     Ok(CapturedFrame {
-        pixels: PixelBuffer::new(image.w as u32, image.h as u32, image.pixels().to_vec())?,
+        pixels,
         origin: Point::default(),
         scale: 1.,
         source: source.into(),
@@ -164,10 +163,7 @@ impl ClipboardProvider for MacOsClipboard {
     fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError> {
         let file =
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?
-            .save(file.path())
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        super::image::save_png(image, file.path())?;
         let path = shell_quote(&file.path().to_string_lossy());
         let script =
             format!("set the clipboard to (read (POSIX file \"{path}\") as «class PNGf») ");

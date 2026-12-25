@@ -2158,6 +2158,7 @@ dependencies = [
  "anyhow",
  "futures-channel",
  "futures-util",
+ "image",
  "ksni",
  "nsh-base",
  "nsh-bundler",
