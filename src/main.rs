@@ -23,7 +23,7 @@ mod output;
 #[path = "panel.rs"]
 mod panel;
 #[cfg(target_os = "linux")]
-#[path = "platform/mod.rs"]
+#[path = "platform.rs"]
 mod platform;
 #[cfg(target_os = "linux")]
 #[path = "preferences.rs"]
@@ -53,7 +53,7 @@ fn main() {
 }
 
 #[cfg(not(target_os = "linux"))]
-#[path = "platform/mod.rs"]
+#[path = "platform.rs"]
 mod platform;
 
 #[cfg(not(target_os = "linux"))]

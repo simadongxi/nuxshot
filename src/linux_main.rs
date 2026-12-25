@@ -177,11 +177,7 @@ fn capture_ui(screens: &[Screen], initial: Option<Image>) -> Result<()> {
 fn contract_fullscreen() -> Result<Image> {
     let runtime = platform::host::CaptureService::linux();
     let frame = runtime
-        .capture(platform::core::CaptureRequest {
-            target: platform::core::CaptureTarget::Desktop,
-            include_cursor: false,
-            include_decoration: true,
-        })
+        .execute(platform::host::CaptureAction::Desktop)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     Image::from_bytes(
         frame.pixels.width as i32,

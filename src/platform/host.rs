@@ -28,6 +28,14 @@ pub struct CaptureService {
     pub selection: BackendSelection,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum CaptureAction {
+    Desktop,
+    Display(String),
+    Window(String),
+    Area(super::core::Rect),
+}
+
 impl CaptureService {
     pub fn linux() -> Self {
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
@@ -71,6 +79,20 @@ impl CaptureService {
             return Err(PlatformError::PermissionDenied(capability));
         }
         self.provider.capture(request)
+    }
+
+    pub fn execute(&self, action: CaptureAction) -> Result<CapturedFrame, PlatformError> {
+        let target = match action {
+            CaptureAction::Desktop => CaptureTarget::Desktop,
+            CaptureAction::Display(id) => CaptureTarget::Display(id),
+            CaptureAction::Window(id) => CaptureTarget::Window(id),
+            CaptureAction::Area(rect) => CaptureTarget::Area(rect),
+        };
+        self.capture(CaptureRequest {
+            target,
+            include_cursor: false,
+            include_decoration: true,
+        })
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
