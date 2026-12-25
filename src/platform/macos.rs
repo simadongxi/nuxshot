@@ -26,7 +26,11 @@ fn frame(path: &Path, source: &str) -> Result<CapturedFrame, PlatformError> {
     })
 }
 fn shell_quote(value: &str) -> String {
-    value.replace('"', "\\\"")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 fn macos_display_list() -> Result<Vec<DisplayInfo>, PlatformError> {
@@ -101,8 +105,11 @@ impl CaptureProvider for MacOsCapture {
         command.args(["-x", "-t", "png"]);
         match request.target {
             CaptureTarget::Desktop => {}
-            CaptureTarget::Display(_) => {
-                command.arg("-m");
+            CaptureTarget::Display(id) => {
+                let display = id
+                    .parse::<u32>()
+                    .map_err(|_| PlatformError::InvalidData("invalid macOS display identifier"))?;
+                command.args(["-D", &display.to_string()]);
             }
             CaptureTarget::Window(_) => {
                 command.arg("-w");
@@ -275,6 +282,15 @@ impl DesktopServices for MacOsDesktop {
 /// status item survives after the launching call returns; the returned child
 /// is the lifecycle handle owned by the host.
 pub struct MacOsTray;
+struct MacOsTrayProcess(Option<std::process::Child>);
+impl Drop for MacOsTrayProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 impl TrayProvider for MacOsTray {
     fn id(&self) -> &'static str {
         "macos-nsstatusitem-tray"
@@ -303,6 +319,6 @@ app's run()
             .map_err(|error| {
                 PlatformError::Unavailable(format!("macOS tray unavailable: {error}"))
             })?;
-        Ok(Box::new(child) as Box<dyn std::any::Any + Send>)
+        Ok(Box::new(MacOsTrayProcess(Some(child))) as Box<dyn std::any::Any + Send>)
     }
 }

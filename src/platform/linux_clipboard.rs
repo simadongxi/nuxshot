@@ -4,7 +4,6 @@ use super::{
     core::{PixelBuffer, PlatformError},
     sdk::ClipboardProvider,
 };
-use crate::graphics::Image;
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -71,20 +70,13 @@ impl ClipboardProvider for LinuxClipboard {
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         file.write_all(&output.stdout)
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        let image = Image::load(file.path())
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        Ok(Some(PixelBuffer::new(
-            image.w as u32,
-            image.h as u32,
-            image.pixels().to_vec(),
-        )?))
+        Ok(Some(super::image::load_png(file.path())?))
     }
 
     fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError> {
-        let image = Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        let file = crate::output::png(&image)
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        let file =
+            NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        super::image::save_png(image, file.path())?;
         Self::command_write(
             "image/png",
             &std::fs::read(file.path())

@@ -24,7 +24,7 @@ nsh-engine = { version = "=0.11.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
 nsh-base = { version = "=0.11.0", default-features = false }
-nsh-bundler = { version = "=0.11.0", default-features = false }
+nsh-bundler = { version = "=0.11.0", default-features = false, features = ["bundle"] }
 
 [profile.release]
 strip = true

@@ -182,6 +182,30 @@ fn windows_hotkey(value: &str) -> Option<(u32, u32)> {
             "ctrl" | "control" => modifiers |= 2,
             "shift" => modifiers |= 4,
             "win" | "meta" | "super" => modifiers |= 8,
+            "space" => key = Some(0x20),
+            "enter" | "return" => key = Some(0x0d),
+            "tab" => key = Some(0x09),
+            "escape" | "esc" => key = Some(0x1b),
+            "backspace" => key = Some(0x08),
+            "delete" | "del" => key = Some(0x2e),
+            "insert" | "ins" => key = Some(0x2d),
+            "home" => key = Some(0x24),
+            "end" => key = Some(0x23),
+            "pageup" | "page-up" => key = Some(0x21),
+            "pagedown" | "page-down" => key = Some(0x22),
+            "left" => key = Some(0x25),
+            "up" => key = Some(0x26),
+            "right" => key = Some(0x27),
+            "down" => key = Some(0x28),
+            function
+                if function.len() > 1
+                    && function.starts_with('f')
+                    && function[1..]
+                        .parse::<u32>()
+                        .is_ok_and(|n| (1..=24).contains(&n)) =>
+            {
+                key = Some(0x70 + function[1..].parse::<u32>().ok()? - 1)
+            }
             single if single.len() == 1 => key = single.as_bytes().first().copied().map(u32::from),
             _ => return None,
         }
@@ -200,6 +224,16 @@ impl Default for WindowsShortcuts {
     fn default() -> Self {
         Self {
             process: Mutex::new(None),
+        }
+    }
+}
+impl Drop for WindowsShortcuts {
+    fn drop(&mut self) {
+        if let Ok(process) = self.process.get_mut()
+            && let Some(mut child) = process.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -302,6 +336,15 @@ impl DesktopServices for WindowsDesktop {
 }
 
 pub struct WindowsTray;
+struct WindowsTrayProcess(Option<std::process::Child>);
+impl Drop for WindowsTrayProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 impl TrayProvider for WindowsTray {
     fn id(&self) -> &'static str {
         "windows-notifyicon-tray"
@@ -315,6 +358,6 @@ impl TrayProvider for WindowsTray {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| PlatformError::Unavailable(format!("tray unavailable: {error}")))?;
-        Ok(Box::new(child) as Box<dyn std::any::Any + Send>)
+        Ok(Box::new(WindowsTrayProcess(Some(child))) as Box<dyn std::any::Any + Send>)
     }
 }

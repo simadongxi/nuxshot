@@ -5,13 +5,9 @@
 //! interactive chooser instead of inspecting compositor surfaces in-process.
 
 use super::{
-    core::{
-        CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError,
-        Point,
-    },
+    core::{CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PlatformError, Point},
     sdk::CaptureProvider,
 };
-use crate::graphics::Image;
 use std::{collections::HashMap, path::PathBuf};
 use zbus::{
     blocking::{Connection, Proxy},
@@ -111,10 +107,9 @@ impl CaptureProvider for PortalCapture {
         // than pretending that a client can inspect compositor surfaces.
         let interactive = !matches!(request.target, CaptureTarget::Desktop);
         let path = self.screenshot(interactive, request.include_cursor)?;
-        let image =
-            Image::load(&path).map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        let image = super::image::load_png(&path)?;
         Ok(CapturedFrame {
-            pixels: PixelBuffer::new(image.w as u32, image.h as u32, image.pixels().to_vec())?,
+            pixels: image,
             origin: Point::default(),
             scale: 1.,
             source: "linux-portal/screenshot".into(),
