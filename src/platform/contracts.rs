@@ -6,11 +6,31 @@
 //! (GTK widgets, X11 IDs, D-Bus proxies, HWNDs and NSViews) stay inside the
 //! provider that owns them.
 
-use crate::graphics::{Image, Point, Rect};
 use std::{path::PathBuf, time::Duration};
 
 pub type DisplayId = String;
 pub type WindowId = String;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionKind {
@@ -43,7 +63,7 @@ pub struct CaptureRequest {
 }
 
 pub struct CapturedFrame {
-    pub image: Image,
+    pub pixels: PixelBuffer,
     pub origin: Point,
     pub scale: f64,
     pub source: String,
@@ -76,8 +96,8 @@ pub trait CaptureProvider {
 
 pub trait ClipboardProvider {
     fn id(&self) -> &'static str;
-    fn read_image(&self) -> Result<Option<Image>, PlatformError>;
-    fn write_image(&self, image: &Image) -> Result<(), PlatformError>;
+    fn read_image(&self) -> Result<Option<PixelBuffer>, PlatformError>;
+    fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError>;
 }
 
 pub trait ShortcutProvider {
