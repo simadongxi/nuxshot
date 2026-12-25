@@ -7,16 +7,27 @@ use super::{
         Capability, CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PlatformError,
         SessionKind,
     },
+    #[cfg(target_os = "linux")]
     linux_clipboard::LinuxClipboard,
+    #[cfg(target_os = "linux")]
     linux_desktop::LegacyLinuxDesktop,
+    #[cfg(target_os = "linux")]
     linux_legacy::LegacyLinuxCapture,
+    #[cfg(target_os = "linux")]
     linux_portal::PortalCapture,
+    #[cfg(target_os = "linux")]
     linux_shortcuts::KdeGlobalShortcuts,
+    #[cfg(target_os = "linux")]
     linux_tray::StatusNotifierTray,
+    #[cfg(windows)]
+    windows::{WindowsCapture, WindowsClipboard, WindowsDesktop, WindowsShortcuts, WindowsTray},
+    #[cfg(target_os = "macos")]
+    macos::{MacOsCapture, MacOsClipboard, MacOsDesktop, MacOsShortcuts, MacOsTray},
     plugins::CapabilityGrant,
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
 };
 use std::{path::Path, sync::OnceLock};
+#[cfg(target_os = "linux")]
 use zbus::blocking::Connection;
 
 pub struct PlatformServices {
@@ -27,6 +38,7 @@ pub struct PlatformServices {
     pub tray: Box<dyn TrayProvider>,
 }
 
+#[cfg(target_os = "linux")]
 static LINUX_SERVICES: OnceLock<Result<PlatformServices, PlatformError>> = OnceLock::new();
 
 struct GuardedClipboard {
@@ -118,6 +130,7 @@ impl PlatformServices {
     /// Return the process-wide Linux service bundle. Keeping one host-owned
     /// bundle prevents business code from constructing provider objects (and
     /// opening extra D-Bus connections) for every clipboard or notification.
+    #[cfg(target_os = "linux")]
     pub fn linux_shared() -> Result<&'static Self, PlatformError> {
         LINUX_SERVICES
             .get_or_init(Self::linux)
@@ -152,6 +165,24 @@ impl PlatformServices {
         self.desktop.open_path(path)
     }
 
+    pub fn current() -> Result<Self, PlatformError> {
+        #[cfg(target_os = "linux")]
+        {
+            return Self::linux();
+        }
+        #[cfg(windows)]
+        {
+            return Self::windows();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            return Self::macos();
+        }
+        #[allow(unreachable_code)]
+        Err(PlatformError::Unsupported("platform host"))
+    }
+
+    #[cfg(target_os = "linux")]
     pub fn linux() -> Result<Self, PlatformError> {
         let connection = Connection::session().map_err(|error| {
             PlatformError::Unavailable(format!("session bus unavailable: {error}"))
@@ -184,6 +215,80 @@ impl PlatformServices {
                 grant,
             }),
         })
+    }
+
+    #[cfg(windows)]
+    pub fn windows() -> Result<Self, PlatformError> {
+        let grant = Self::full_grant();
+        Ok(Self {
+            capture: Box::new(CaptureService::from_provider(
+                Box::new(WindowsCapture),
+                grant.clone(),
+                BackendSelection {
+                    id: "windows-native",
+                    reason: "Windows Graphics/GDI provider",
+                },
+            )),
+            clipboard: Box::new(GuardedClipboard {
+                inner: Box::new(WindowsClipboard),
+                grant: grant.clone(),
+            }),
+            shortcuts: Box::new(GuardedShortcuts {
+                inner: Box::new(WindowsShortcuts::new()),
+                grant: grant.clone(),
+            }),
+            desktop: Box::new(GuardedDesktop {
+                inner: Box::new(WindowsDesktop),
+                grant: grant.clone(),
+            }),
+            tray: Box::new(GuardedTray {
+                inner: Box::new(WindowsTray),
+                grant,
+            }),
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn macos() -> Result<Self, PlatformError> {
+        let grant = Self::full_grant();
+        Ok(Self {
+            capture: Box::new(CaptureService::from_provider(
+                Box::new(MacOsCapture),
+                grant.clone(),
+                BackendSelection {
+                    id: "macos-native",
+                    reason: "ScreenCaptureKit/screencapture provider",
+                },
+            )),
+            clipboard: Box::new(GuardedClipboard {
+                inner: Box::new(MacOsClipboard),
+                grant: grant.clone(),
+            }),
+            shortcuts: Box::new(GuardedShortcuts {
+                inner: Box::new(MacOsShortcuts::new()),
+                grant: grant.clone(),
+            }),
+            desktop: Box::new(GuardedDesktop {
+                inner: Box::new(MacOsDesktop),
+                grant: grant.clone(),
+            }),
+            tray: Box::new(GuardedTray {
+                inner: Box::new(MacOsTray),
+                grant,
+            }),
+        })
+    }
+
+    fn full_grant() -> CapabilityGrant {
+        CapabilityGrant::allow([
+            Capability::ScreenCapture,
+            Capability::WindowCapture,
+            Capability::Clipboard,
+            Capability::GlobalShortcuts,
+            Capability::Notifications,
+            Capability::Tray,
+            Capability::FileSystem,
+        ])
     }
 }
 
@@ -218,6 +323,7 @@ impl CaptureService {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub fn linux() -> Self {
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             && let Ok(provider) = PortalCapture::connect()
@@ -239,6 +345,7 @@ impl CaptureService {
         Self::legacy_linux()
     }
 
+    #[cfg(target_os = "linux")]
     pub fn legacy_linux() -> Self {
         Self {
             provider: Box::new(LegacyLinuxCapture),

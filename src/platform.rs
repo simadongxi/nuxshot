@@ -4,7 +4,6 @@
 pub mod contracts;
 #[path = "platform/core.rs"]
 pub mod core;
-#[cfg(target_os = "linux")]
 #[path = "platform/host.rs"]
 pub mod host;
 #[path = "platform/plugins.rs"]
