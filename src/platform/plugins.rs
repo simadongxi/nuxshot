@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeSet,
     io::{self, BufRead, BufReader, BufWriter, Write},
+    path::{Component, Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
@@ -17,7 +18,7 @@ pub struct PluginManifest {
     pub version: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "entry")]
     pub entrypoint: Option<String>,
 }
 impl PluginManifest {
@@ -42,6 +43,32 @@ impl PluginManifest {
         }
         Ok(())
     }
+
+    /// Resolve an entrypoint without allowing it to escape the plugin
+    /// directory. The host, not the plugin, owns this path decision.
+    pub fn entrypoint_path(&self, plugin_dir: &Path) -> Result<PathBuf, ManifestError> {
+        let entrypoint = self
+            .entrypoint
+            .as_deref()
+            .ok_or(ManifestError::MissingEntrypoint)?;
+        let path = Path::new(entrypoint);
+        if path.is_absolute()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(ManifestError::EntrypointTraversal);
+        }
+        let candidate = plugin_dir.join(path);
+        if !candidate.is_file() {
+            return Err(ManifestError::EntrypointNotFound);
+        }
+        Ok(candidate)
+    }
+
     pub fn requested_capabilities(&self) -> BTreeSet<Capability> {
         self.capabilities
             .iter()
@@ -54,6 +81,9 @@ pub enum ManifestError {
     InvalidId,
     MissingVersion,
     EmptyEntrypoint,
+    MissingEntrypoint,
+    EntrypointTraversal,
+    EntrypointNotFound,
     UnknownCapability(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +192,19 @@ impl std::fmt::Display for SupervisorError {
 impl std::error::Error for SupervisorError {}
 
 impl PluginSupervisor {
+    pub fn launch_from_manifest(
+        plugin_dir: &Path,
+        args: &[&str],
+        manifest: PluginManifest,
+        allowed: impl IntoIterator<Item = Capability>,
+    ) -> Result<Self, SupervisorError> {
+        let program = manifest
+            .entrypoint_path(plugin_dir)
+            .map_err(ProtocolError::InvalidManifest)
+            .map_err(SupervisorError::Protocol)?;
+        Self::launch(&program, args, manifest, allowed)
+    }
+
     pub fn launch(
         program: &std::path::Path,
         args: &[&str],
@@ -442,6 +485,21 @@ mod tests {
         assert_eq!(
             manifest(&["camera"]).validate().unwrap_err(),
             ManifestError::UnknownCapability("camera".into())
+        );
+    }
+
+    #[test]
+    fn manifest_entrypoint_cannot_escape_plugin_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let entrypoint = directory.path().join("plugin");
+        std::fs::write(&entrypoint, b"#!/bin/sh\n").unwrap();
+        let mut plugin = manifest(&[]);
+        plugin.entrypoint = Some("plugin".into());
+        assert_eq!(plugin.entrypoint_path(directory.path()).unwrap(), entrypoint);
+        plugin.entrypoint = Some("../outside".into());
+        assert_eq!(
+            plugin.entrypoint_path(directory.path()).unwrap_err(),
+            ManifestError::EntrypointTraversal
         );
     }
 
