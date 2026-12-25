@@ -53,6 +53,10 @@ fn main() {
 }
 
 #[cfg(not(target_os = "linux"))]
+#[path = "platform/mod.rs"]
+mod platform;
+
+#[cfg(not(target_os = "linux"))]
 fn main() {
     eprintln!("NuxShot native provider host is not wired for this target yet");
     std::process::exit(2);
