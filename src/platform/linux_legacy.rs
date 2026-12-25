@@ -50,7 +50,10 @@ impl LegacyLinuxCapture {
 
     fn desktop(screens: &[Screen], images: Vec<Image>) -> anyhow::Result<Image> {
         if images.len() == 1 {
-            return Ok(images.into_iter().next().unwrap());
+            return images
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("截图提供方返回空图像"));
         }
         let left = screens
             .iter()

@@ -38,8 +38,8 @@ fn parameters(
         "version": env!("CARGO_PKG_VERSION")
     })
     .as_object()
-    .unwrap()
-    .clone()
+    .cloned()
+    .unwrap_or_default()
 }
 
 fn connect() -> Result<zbus::blocking::Connection> {
@@ -63,8 +63,11 @@ fn start_worker(host: &HostChannel, initial: Settings) {
             if connection.is_none() {
                 connection = Some(connect()?);
             }
+            let Some(connection) = connection.as_ref() else {
+                return Err(anyhow::anyhow!("快捷键 D-Bus 连接未建立"));
+            };
             let provider = crate::platform::linux_shortcuts::KdeGlobalShortcuts::new(
-                connection.as_ref().unwrap().clone(),
+                connection.clone(),
             );
             let bindings = shortcuts::bindings(settings)?;
             use crate::platform::sdk::ShortcutProvider;

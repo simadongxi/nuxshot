@@ -31,36 +31,58 @@ fn shell_quote(value: &str) -> String {
     value.replace('"', "\\\"")
 }
 
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct CGPoint {
-    x: f64,
-    y: f64,
-}
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct CGSize {
-    width: f64,
-    height: f64,
-}
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct CGRect {
-    origin: CGPoint,
-    size: CGSize,
-}
-#[cfg(target_os = "macos")]
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGGetActiveDisplayList(
-        max_displays: u32,
-        displays: *mut u32,
-        display_count: *mut u32,
-    ) -> i32;
-    fn CGDisplayBounds(display: u32) -> CGRect;
+fn macos_display_list() -> Result<Vec<DisplayInfo>, PlatformError> {
+    let output = Command::new("system_profiler")
+        .args(["SPDisplaysDataType", "-json"])
+        .output()
+        .map_err(|error| PlatformError::Unavailable(format!("system_profiler unavailable: {error}")))?;
+    if !output.status.success() {
+        return Err(PlatformError::Unavailable(
+            "macOS display enumeration failed".into(),
+        ));
+    }
+    let root: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| PlatformError::Unavailable(format!("invalid display metadata: {error}")))?;
+    let displays = root
+        .get("SPDisplaysDataType")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .flat_map(|item| item.get("spdisplays_ndrvs"))
+        .filter_map(serde_json::Value::as_array)
+        .flat_map(|items| items.iter())
+        .enumerate()
+        .map(|(index, item)| {
+            let name = item
+                .get("_name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Display")
+                .to_owned();
+            let (width, height) = item
+                .get("spdisplays_resolution")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| {
+                    let mut numbers = value
+                        .split(|character: char| !character.is_ascii_digit())
+                        .filter_map(|part| part.parse::<f64>().ok());
+                    Some((numbers.next()?, numbers.next()?))
+                })
+                .unwrap_or((0., 0.));
+            DisplayInfo {
+                id: index.to_string(),
+                name,
+                bounds: Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: width,
+                    h: height,
+                },
+                scale: 1.,
+            }
+        })
+        .filter(|display| display.bounds.w > 0. && display.bounds.h > 0.)
+        .collect();
+    Ok(displays)
 }
 
 pub struct MacOsCapture;
@@ -69,38 +91,7 @@ impl CaptureProvider for MacOsCapture {
         "macos-screencapture"
     }
     fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
-        #[cfg(target_os = "macos")]
-        {
-            let mut ids = [0u32; 16];
-            let mut count = 0u32;
-            let status =
-                unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
-            if status != 0 {
-                return Err(PlatformError::Unavailable(format!(
-                    "CGGetActiveDisplayList failed: {status}"
-                )));
-            }
-            return Ok(ids
-                .into_iter()
-                .take(count as usize)
-                .map(|id| {
-                    let bounds = unsafe { CGDisplayBounds(id) };
-                    DisplayInfo {
-                        id: id.to_string(),
-                        name: format!("Display {id}"),
-                        bounds: Rect {
-                            x: bounds.origin.x,
-                            y: bounds.origin.y,
-                            w: bounds.size.width,
-                            h: bounds.size.height,
-                        },
-                        scale: 1.,
-                    }
-                })
-                .collect());
-        }
-        #[cfg(not(target_os = "macos"))]
-        Err(PlatformError::Unsupported("macOS only"))
+        macos_display_list()
     }
     fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
         let file =

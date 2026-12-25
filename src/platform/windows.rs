@@ -161,11 +161,6 @@ impl ClipboardProvider for WindowsClipboard {
     }
 }
 
-#[cfg(windows)]
-unsafe extern "system" {
-    fn RegisterHotKey(hwnd: *mut std::ffi::c_void, id: i32, modifiers: u32, vk: u32) -> i32;
-    fn UnregisterHotKey(hwnd: *mut std::ffi::c_void, id: i32) -> i32;
-}
 fn windows_hotkey(value: &str) -> Option<(u32, u32)> {
     let mut modifiers = 0;
     let mut key = None;
@@ -185,7 +180,7 @@ fn windows_hotkey(value: &str) -> Option<(u32, u32)> {
     key.map(|key| (modifiers, key))
 }
 pub struct WindowsShortcuts {
-    ids: Mutex<Vec<i32>>,
+    process: Mutex<Option<std::process::Child>>,
 }
 impl WindowsShortcuts {
     pub fn new() -> Self {
@@ -195,7 +190,7 @@ impl WindowsShortcuts {
 impl Default for WindowsShortcuts {
     fn default() -> Self {
         Self {
-            ids: Mutex::new(Vec::new()),
+            process: Mutex::new(None),
         }
     }
 }
@@ -204,52 +199,60 @@ impl ShortcutProvider for WindowsShortcuts {
         "windows-register-hotkey"
     }
     fn register(&self, bindings: &[ShortcutBinding]) -> Result<(), PlatformError> {
-        #[cfg(windows)]
-        {
-            let mut ids = self
-                .ids
-                .lock()
-                .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
-            for (index, binding) in bindings.iter().enumerate() {
-                let Some((modifiers, key)) = windows_hotkey(&binding.accelerator) else {
-                    return Err(PlatformError::InvalidData("invalid Windows accelerator"));
-                };
-                if unsafe {
-                    RegisterHotKey(std::ptr::null_mut(), 0x4e00 + index as i32, modifiers, key)
-                } == 0
-                {
-                    return Err(PlatformError::Unavailable(format!(
-                        "unable to register hotkey {}",
-                        binding.accelerator
-                    )));
-                }
-                ids.push(0x4e00 + index as i32);
-            }
-            Ok(())
+        let mut definitions = Vec::with_capacity(bindings.len());
+        for (index, binding) in bindings.iter().enumerate() {
+            let Some((modifiers, key)) = windows_hotkey(&binding.accelerator) else {
+                return Err(PlatformError::InvalidData("invalid Windows accelerator"));
+            };
+            definitions.push(format!(
+                "[NuxShotHotkeys]::Register({}, {}, {})",
+                0x4e00 + index as i32,
+                modifiers,
+                key
+            ));
         }
-        #[cfg(not(windows))]
-        {
-            let _ = bindings;
-            Err(PlatformError::Unsupported("Windows only"))
+        let script = format!(
+            r#"Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class NuxShotHotkeys {{
+  [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint key);
+  [DllImport("user32.dll")] public static extern int GetMessage(out MSG message, IntPtr h, uint min, uint max);
+  [StructLayout(LayoutKind.Sequential)] public struct MSG {{ public IntPtr h; public uint m; public UIntPtr w; public IntPtr l; public uint t; public int x; public int y; }}
+}}
+'@;
+{};
+$message = New-Object NuxShotHotkeys+MSG;
+while ([NuxShotHotkeys]::GetMessage([ref]$message, [IntPtr]::Zero, 0, 0) -gt 0) {{ }}"#,
+            definitions.join("; ")
+        );
+        let child = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| PlatformError::Unavailable(format!("RegisterHotKey unavailable: {error}")))?;
+        let mut process = self
+            .process
+            .lock()
+            .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
+        if let Some(previous) = process.replace(child) {
+            let _ = previous.kill();
         }
+        Ok(())
     }
 
     fn unregister(&self) -> Result<(), PlatformError> {
-        #[cfg(windows)]
-        {
-            let mut ids = self
-                .ids
-                .lock()
-                .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
-            for id in ids.drain(..) {
-                unsafe { UnregisterHotKey(std::ptr::null_mut(), id) };
-            }
-            Ok(())
+        let mut process = self
+            .process
+            .lock()
+            .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
+        if let Some(mut child) = process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        #[cfg(not(windows))]
-        {
-            Ok(())
-        }
+        Ok(())
     }
 }
 

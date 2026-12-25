@@ -235,7 +235,10 @@ pub fn run(s: &Screen, r: Rect) -> Result<Option<Image>> {
     let view = crate::native::app_view();
     let host = view.host();
     let frame = strip.frame(bounds, prefs.scroll_pause)?;
-    host.set_params(frame.as_object().unwrap().clone());
+    let Some(params) = frame.as_object() else {
+        bail!("长截图预览参数格式无效");
+    };
+    host.set_params(params.clone());
     view.load(crate::native::frontend(include_str!(concat!(
         env!("OUT_DIR"),
         "/Preview.js"
