@@ -1,0 +1,91 @@
+#![allow(dead_code)] // host composition grows as each legacy service is migrated.
+
+//! Host-owned provider composition and backend selection.
+
+use super::{
+    core::{Capability, CaptureRequest, CapturedFrame, DisplayInfo, PlatformError, SessionKind},
+    linux_legacy::LegacyLinuxCapture,
+    sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
+};
+
+pub struct PlatformServices {
+    pub capture: Box<dyn CaptureProvider>,
+    pub clipboard: Box<dyn ClipboardProvider>,
+    pub shortcuts: Box<dyn ShortcutProvider>,
+    pub desktop: Box<dyn DesktopServices>,
+}
+
+/// The host-owned capture seam. The editor talks to this wrapper rather than
+/// selecting X11, KWin or portal code itself.
+pub struct CaptureService {
+    provider: Box<dyn CaptureProvider>,
+    pub selection: BackendSelection,
+}
+
+impl CaptureService {
+    pub fn legacy_linux() -> Self {
+        Self {
+            provider: Box::new(LegacyLinuxCapture),
+            selection: BackendSelection {
+                id: "linux-legacy",
+                reason: "compatibility backend",
+            },
+        }
+    }
+
+    pub fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+        self.provider.displays()
+    }
+
+    pub fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+        self.provider.capture(request)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendDescriptor {
+    pub id: &'static str,
+    pub platform: &'static str,
+    pub priority: u8,
+    pub capabilities: &'static [Capability],
+}
+impl BackendDescriptor {
+    pub fn supports(&self, capability: Capability) -> bool {
+        self.capabilities.iter().any(|item| *item == capability)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackendSelection {
+    pub id: &'static str,
+    pub reason: &'static str,
+}
+pub fn select_capture_backend(session: SessionKind, portal_available: bool) -> BackendSelection {
+    if portal_available && matches!(session, SessionKind::Wayland) {
+        BackendSelection {
+            id: "linux-portal",
+            reason: "Wayland portal is available",
+        }
+    } else {
+        BackendSelection {
+            id: "linux-legacy",
+            reason: "portal unavailable; using compatibility backend",
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wayland_prefers_portal() {
+        assert_eq!(
+            select_capture_backend(SessionKind::Wayland, true).id,
+            "linux-portal"
+        );
+    }
+    #[test]
+    fn portal_is_not_selected_without_wayland() {
+        assert_eq!(
+            select_capture_backend(SessionKind::X11, true).id,
+            "linux-legacy"
+        );
+    }
+}

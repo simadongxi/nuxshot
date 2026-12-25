@@ -5,9 +5,12 @@
 //! adapter separate lets the portal backend replace it without touching the
 //! editor or host.
 
-use super::contracts::{
-    CaptureProvider, CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer,
-    PlatformError, Point, Rect,
+use super::{
+    core::{
+        CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError,
+        Point, Rect,
+    },
+    sdk::CaptureProvider,
 };
 use crate::{
     capture::{self, KWin, Screen, Target},

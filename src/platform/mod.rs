@@ -5,7 +5,11 @@
 //! KWin, X11 or desktop-shell types directly.
 
 pub mod contracts;
+pub mod core;
+pub mod host;
 mod linux;
 pub mod linux_legacy;
+pub mod plugins;
+pub mod sdk;
 
 pub use linux::current_status;

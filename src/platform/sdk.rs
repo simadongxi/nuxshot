@@ -1,0 +1,33 @@
+#![allow(dead_code)] // not every capability has a provider in the first migration slice.
+
+//! Provider-facing SDK traits.
+
+use super::core::{
+    CaptureRequest, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError, UserPaths,
+};
+use std::{path::Path, time::Duration};
+
+pub trait CaptureProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError>;
+    fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError>;
+}
+pub trait ClipboardProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn read_image(&self) -> Result<Option<PixelBuffer>, PlatformError>;
+    fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError>;
+}
+pub trait ShortcutProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn register(&self, shortcut: &str, action: &str) -> Result<(), PlatformError>;
+}
+pub trait DesktopServices: Send + Sync {
+    fn paths(&self) -> Result<UserPaths, PlatformError>;
+    fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError>;
+    fn open_path(&self, path: &Path) -> Result<(), PlatformError>;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryPolicy {
+    pub timeout: Duration,
+    pub retries: u8,
+}

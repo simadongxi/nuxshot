@@ -189,47 +189,20 @@ fn capture_ui(screens: &[Screen], initial: Option<Image>) -> Result<()> {
     }
 }
 
-fn desktop(screens: &[Screen]) -> Result<Image> {
-    let mut images = capture::freeze(screens)?;
-    if images.len() == 1 {
-        return Ok(images.remove(0));
-    }
-    let left = screens
-        .iter()
-        .map(|s| s.bounds.x)
-        .fold(f64::INFINITY, f64::min);
-    let top = screens
-        .iter()
-        .map(|s| s.bounds.y)
-        .fold(f64::INFINITY, f64::min);
-    let width = screens
-        .iter()
-        .map(|s| s.bounds.right() - left)
-        .fold(0., f64::max);
-    let height = screens
-        .iter()
-        .map(|s| s.bounds.bottom() - top)
-        .fold(0., f64::max);
-    let scale = screens
-        .iter()
-        .zip(&images)
-        .map(|(s, i)| i.w as f64 / s.bounds.w)
-        .fold(1., f64::max);
-    let mut full = Image::new(
-        (width * scale).round() as i32,
-        (height * scale).round() as i32,
-    )?;
-    for (s, img) in screens.iter().zip(images) {
-        let r = s.bounds;
-        full.canvas().image(
-            &img,
-            ((r.x - left) * scale).round(),
-            ((r.y - top) * scale).round(),
-            r.w * scale / img.w as f64,
-            r.h * scale / img.h as f64,
-        );
-    }
-    Ok(full)
+fn contract_fullscreen() -> Result<Image> {
+    let runtime = platform::host::CaptureService::legacy_linux();
+    let frame = runtime
+        .capture(platform::core::CaptureRequest {
+            target: platform::core::CaptureTarget::Desktop,
+            include_cursor: false,
+            include_decoration: true,
+        })
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Image::from_bytes(
+        frame.pixels.width as i32,
+        frame.pixels.height as i32,
+        &frame.pixels.rgba,
+    )
 }
 
 fn run() -> Result<()> {
@@ -279,7 +252,13 @@ fn run() -> Result<()> {
         std::thread::sleep(Duration::from_secs(preferences::current().delay))
     }
     window::init()?;
-    let screens = capture::screens()?;
+    // Full-screen capture now resolves through the platform contract. Avoid
+    // probing the legacy screen list in the host before the provider runs.
+    let screens = if cmd == "full" {
+        Vec::new()
+    } else {
+        capture::screens()?
+    };
     match cmd {
         "capture" | "delay" => capture_ui(&screens, None),
         "edit" => capture_ui(
@@ -287,7 +266,7 @@ fn run() -> Result<()> {
             Some(Image::load(&path.context("需要 PNG 路径")?)?),
         ),
         "full" => {
-            let image = desktop(&screens)?;
+            let image = contract_fullscreen()?;
             if let Some(dest) = path {
                 image.save(&dest)
             } else {

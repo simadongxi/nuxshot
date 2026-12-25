@@ -1,4 +1,4 @@
-use super::contracts::SessionKind;
+use super::core::SessionKind;
 use serde_json::{Value, json};
 use std::env;
 
