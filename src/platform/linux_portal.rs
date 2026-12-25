@@ -51,11 +51,16 @@ impl PortalCapture {
         Ok(Self { connection })
     }
 
-    fn screenshot(&self) -> Result<PathBuf, PlatformError> {
+    fn screenshot(
+        &self,
+        interactive: bool,
+        include_cursor: bool,
+    ) -> Result<PathBuf, PlatformError> {
         let proxy = Proxy::new(&self.connection, PORTAL, OBJECT, SCREENSHOT)
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         let mut options: HashMap<&str, OwnedValue> = HashMap::new();
-        options.insert("interactive", OwnedValue::from(false));
+        options.insert("interactive", OwnedValue::from(interactive));
+        options.insert("show-pointer", OwnedValue::from(include_cursor));
         let request: zbus::zvariant::OwnedObjectPath =
             proxy.call("Screenshot", &("", options)).map_err(|error| {
                 PlatformError::Unavailable(format!("portal screenshot request failed: {error}"))
@@ -102,10 +107,11 @@ impl CaptureProvider for PortalCapture {
     }
 
     fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
-        if !matches!(request.target, CaptureTarget::Desktop) {
-            return Err(PlatformError::Unsupported("portal target is desktop only"));
-        }
-        let path = self.screenshot()?;
+        // The Screenshot portal deliberately owns the selection UI. For
+        // region/window requests we ask for an interactive capture rather
+        // than pretending that a client can inspect compositor surfaces.
+        let interactive = !matches!(request.target, CaptureTarget::Desktop);
+        let path = self.screenshot(interactive, request.include_cursor)?;
         let image =
             Image::load(&path).map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         Ok(CapturedFrame {

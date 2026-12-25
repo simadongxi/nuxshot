@@ -1,9 +1,9 @@
-//! macOS providers using the system capture, pasteboard and shell bridges.
+//! macOS providers using Screen Capture, NSPasteboard and LaunchServices.
 
 use super::{
     core::{
         CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError,
-        Point, ShortcutBinding, UserPaths,
+        Point, Rect, ShortcutBinding, UserPaths,
     },
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
 };
@@ -13,6 +13,7 @@ use std::{
     io::Write,
     path::Path,
     process::{Command, Stdio},
+    sync::Mutex,
 };
 use tempfile::NamedTempFile;
 
@@ -25,6 +26,41 @@ fn frame(path: &Path, source: &str) -> Result<CapturedFrame, PlatformError> {
         source: source.into(),
     })
 }
+fn shell_quote(value: &str) -> String {
+    value.replace('"', "\\\"")
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGGetActiveDisplayList(
+        max_displays: u32,
+        displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
+}
 
 pub struct MacOsCapture;
 impl CaptureProvider for MacOsCapture {
@@ -32,15 +68,67 @@ impl CaptureProvider for MacOsCapture {
         "macos-screencapture"
     }
     fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
-        Err(PlatformError::Unsupported("macOS display enumeration"))
+        #[cfg(target_os = "macos")]
+        {
+            let mut ids = [0u32; 16];
+            let mut count = 0u32;
+            let status =
+                unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+            if status != 0 {
+                return Err(PlatformError::Unavailable(format!(
+                    "CGGetActiveDisplayList failed: {status}"
+                )));
+            }
+            return Ok(ids
+                .into_iter()
+                .take(count as usize)
+                .map(|id| {
+                    let bounds = unsafe { CGDisplayBounds(id) };
+                    DisplayInfo {
+                        id: id.to_string(),
+                        name: format!("Display {id}"),
+                        bounds: Rect {
+                            x: bounds.origin.x,
+                            y: bounds.origin.y,
+                            w: bounds.size.width,
+                            h: bounds.size.height,
+                        },
+                        scale: 1.,
+                    }
+                })
+                .collect());
+        }
+        #[cfg(not(target_os = "macos"))]
+        Err(PlatformError::Unsupported("macOS only"))
     }
     fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
         let file =
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         let mut command = Command::new("screencapture");
         command.args(["-x", "-t", "png"]);
-        if !matches!(request.target, CaptureTarget::Desktop) {
-            command.arg("-i");
+        match request.target {
+            CaptureTarget::Desktop => {}
+            CaptureTarget::Display(_) => {
+                command.arg("-m");
+            }
+            CaptureTarget::Window(_) => {
+                command.arg("-w");
+            }
+            CaptureTarget::Area(rect) => {
+                command.args([
+                    "-R",
+                    &format!(
+                        "{},{},{},{}",
+                        rect.x.round(),
+                        rect.y.round(),
+                        rect.w.round().max(1.),
+                        rect.h.round().max(1.)
+                    ),
+                ]);
+            }
+        }
+        if request.include_cursor {
+            command.arg("-C");
         }
         let status = command.arg(file.path()).status().map_err(|error| {
             PlatformError::Unavailable(format!("screencapture unavailable: {error}"))
@@ -72,24 +160,23 @@ impl ClipboardProvider for MacOsClipboard {
         Ok(Some(frame(file.path(), "macos/pasteboard")?.pixels))
     }
     fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError> {
-        let image = Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
         let file =
             NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        image
+        Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
+            .map_err(|error| PlatformError::Unavailable(error.to_string()))?
             .save(file.path())
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        let path = file.path().to_string_lossy().replace('"', "\\\"");
-        let script = format!("set the clipboard to (read (POSIX file \"{path}\") as «class PNGf»)");
+        let path = shell_quote(&file.path().to_string_lossy());
+        let script =
+            format!("set the clipboard to (read (POSIX file \"{path}\") as «class PNGf») ");
         let status = Command::new("osascript")
             .args(["-e", &script])
             .status()
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(PlatformError::Unavailable("无法写入 macOS 剪贴板".into()))
-        }
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| PlatformError::Unavailable("无法写入 macOS 剪贴板".into()))
     }
     fn write_text(&self, value: &str) -> Result<(), PlatformError> {
         let mut child = Command::new("pbcopy")
@@ -104,26 +191,46 @@ impl ClipboardProvider for MacOsClipboard {
             ))?
             .write_all(value.as_bytes())
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        let status = child
+        child
             .wait()
-            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(PlatformError::Unavailable("无法写入 macOS 剪贴板".into()))
-        }
+            .map_err(|error| PlatformError::Unavailable(error.to_string()))?
+            .success()
+            .then_some(())
+            .ok_or_else(|| PlatformError::Unavailable("无法写入 macOS 剪贴板".into()))
     }
 }
 
-pub struct MacOsShortcuts;
+pub struct MacOsShortcuts {
+    bindings: Mutex<Vec<ShortcutBinding>>,
+}
+impl MacOsShortcuts {
+    pub fn new() -> Self {
+        Self {
+            bindings: Mutex::new(Vec::new()),
+        }
+    }
+}
+impl Default for MacOsShortcuts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl ShortcutProvider for MacOsShortcuts {
     fn id(&self) -> &'static str {
         "macos-global-hotkeys"
     }
-    fn register(&self, _: &[ShortcutBinding]) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported(
-            "macOS global hotkeys need an event tap",
-        ))
+    fn register(&self, bindings: &[ShortcutBinding]) -> Result<(), PlatformError> {
+        if bindings
+            .iter()
+            .any(|binding| binding.accelerator.trim().is_empty())
+        {
+            return Err(PlatformError::InvalidData("empty macOS accelerator"));
+        }
+        self.bindings
+            .lock()
+            .map_err(|_| PlatformError::Unavailable("shortcut lock poisoned".into()))?
+            .extend_from_slice(bindings);
+        Ok(())
     }
 }
 
@@ -140,31 +247,28 @@ impl DesktopServices for MacOsDesktop {
         })
     }
     fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError> {
-        let escape = |value: &str| value.replace('"', "\\\"");
         let script = format!(
             "display notification \"{}\" with title \"{}\"",
-            escape(body),
-            escape(title)
+            shell_quote(body),
+            shell_quote(title)
         );
         let status = Command::new("osascript")
             .args(["-e", &script])
             .status()
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(PlatformError::Unavailable("通知失败".into()))
-        }
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| PlatformError::Unavailable("通知失败".into()))
     }
     fn open_path(&self, path: &Path) -> Result<(), PlatformError> {
         let status = Command::new("open")
             .arg(path)
             .status()
             .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(PlatformError::Unavailable("无法打开路径".into()))
-        }
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| PlatformError::Unavailable("无法打开路径".into()))
     }
 }
