@@ -202,3 +202,20 @@ window can always read or place pixels.
 This sequence keeps each PR reviewable and leaves a working Linux build after
 every step. A single “port everything” PR would be much harder to review and
 would make regressions on one desktop environment difficult to isolate.
+
+## NSH-derived design rules
+
+The detailed plugin design is in [`docs/plugin-architecture.md`](plugin-architecture.md).
+It applies four lessons from Native Shell:
+
+- keep a platform-free core and a thin host/backend dependency direction;
+- treat UI backends as hosts that mount shared components, not as capture
+  policy;
+- expose native integrations through typed, data-only components and events;
+- make capabilities explicit and test the core headlessly, with platform
+  contract tests on each target.
+
+NSH's `AppView` model is a good fit for NuxShot's control center and settings,
+but compositor-sensitive screen capture must remain an injected NuxShot
+service. That separation lets the same shell run on Linux, Windows and macOS
+without pretending that their capture and permission models are identical.
