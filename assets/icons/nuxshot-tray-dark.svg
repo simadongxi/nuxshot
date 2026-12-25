@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 256 256">
+<title>nuxshot-tray-dark</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3299fa"/><stop offset=".52" stop-color="#5145ee"/><stop offset="1" stop-color="#3820b8"/></linearGradient><linearGradient id="panel" x2=".8" y2="1"><stop stop-color="#ffffff" stop-opacity=".35"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient></defs>
+<rect x="4" y="4" width="248" height="248" rx="56" fill="#242630"/>
+<g fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"><path d="M47 84V65Q47 49 63 49H88 M169 49H190Q207 49 207 66V84 M47 166V185Q47 202 64 202H82"/><path d="M101 202H110 M126 202H135 M151 202H160 M207 105V116 M207 132V143" stroke-width="9"/></g>
+<rect x="67" y="80" width="122" height="85" rx="15" fill="url(#panel)"/>
+<path d="M69 159L106 115Q110 111 114 115L137 142L151 129Q155 126 159 130L187 154V165H80Q73 165 69 159Z" fill="#ffffff"/><circle cx="157" cy="103" r="11" fill="#ffffff"/>
+<path d="M174 151Q172 147 177 149L221 178Q225 181 220 183L202 188L213 207Q216 211 212 214L207 217Q203 219 200 215L188 197L179 207Q175 211 174 205Z" fill="#ffffff" stroke="#242630" stroke-width="4" stroke-linejoin="round"/>
+</svg>

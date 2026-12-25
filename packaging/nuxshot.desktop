@@ -1,0 +1,54 @@
+[Desktop Entry]
+Type=Application
+Name=NuxShot
+Name[zh_CN]=NuxShot 截图
+GenericName=Screenshot Tool
+GenericName[zh_CN]=截图与贴图
+Comment=Capture, annotate and pin a region
+Comment[zh_CN]=截图、标注、贴图与快捷键控制中心
+Exec=/usr/bin/nuxshot
+TryExec=/usr/bin/nuxshot
+Icon=nuxshot
+Terminal=false
+StartupNotify=false
+StartupWMClass=nuxshot
+Categories=Graphics;
+Keywords=Screenshot;Capture;Pin;OCR;
+Keywords[zh_CN]=截图;截屏;贴图;取色;长截图;文字识别;
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+Actions=Capture;Pin;Window;Full;Delay;Pictures;Settings;
+
+[Desktop Action Capture]
+Name=Capture a region
+Name[zh_CN]=截取区域
+Exec=/usr/bin/nuxshot capture
+
+[Desktop Action Pin]
+Name=Pin clipboard image
+Name[zh_CN]=剪贴板贴图
+Exec=/usr/bin/nuxshot pin
+
+[Desktop Action Window]
+Name=Copy active window
+Name[zh_CN]=复制活动窗口
+Exec=/usr/bin/nuxshot window
+
+[Desktop Action Full]
+Name=Copy entire desktop
+Name[zh_CN]=复制整个桌面
+Exec=/usr/bin/nuxshot full
+
+[Desktop Action Delay]
+Name=Delayed capture
+Name[zh_CN]=延迟截图
+Exec=/usr/bin/nuxshot delay
+
+[Desktop Action Pictures]
+Name=Open screenshot folder
+Name[zh_CN]=打开截图目录
+Exec=/usr/bin/nuxshot pictures
+
+[Desktop Action Settings]
+Name=Open control center
+Name[zh_CN]=打开控制中心
+Exec=/usr/bin/nuxshot settings
