@@ -131,6 +131,120 @@ pub struct PluginProcess {
     stdout: BufReader<ChildStdout>,
 }
 
+pub struct PluginSupervisor {
+    process: PluginProcess,
+    session: PluginSession,
+    next_request: u64,
+}
+
+#[derive(Debug)]
+pub enum SupervisorError {
+    Io(io::Error),
+    Protocol(ProtocolError),
+    Plugin { code: String, message: String },
+    UnexpectedResponse { expected: u64, received: u64 },
+}
+
+impl std::fmt::Display for SupervisorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "plugin I/O: {error}"),
+            Self::Protocol(error) => write!(f, "plugin protocol: {error:?}"),
+            Self::Plugin { code, message } => write!(f, "plugin {code}: {message}"),
+            Self::UnexpectedResponse { expected, received } => {
+                write!(f, "plugin response id {received}, expected {expected}")
+            }
+        }
+    }
+}
+impl std::error::Error for SupervisorError {}
+
+impl PluginSupervisor {
+    pub fn launch(
+        program: &std::path::Path,
+        args: &[&str],
+        manifest: PluginManifest,
+        allowed: impl IntoIterator<Item = Capability>,
+    ) -> Result<Self, SupervisorError> {
+        manifest
+            .validate()
+            .map_err(ProtocolError::InvalidManifest)
+            .map_err(SupervisorError::Protocol)?;
+        let mut process = PluginProcess::spawn(program, args).map_err(SupervisorError::Io)?;
+        process
+            .send(&PluginMessage::Hello {
+                protocol: PROTOCOL_VERSION,
+                manifest: manifest.clone(),
+            })
+            .map_err(SupervisorError::Io)?;
+        let session = PluginSession::handshake(
+            &PluginMessage::Hello {
+                protocol: PROTOCOL_VERSION,
+                manifest,
+            },
+            allowed,
+        )
+        .map_err(SupervisorError::Protocol)?;
+        Ok(Self {
+            process,
+            session,
+            next_request: 1,
+        })
+    }
+
+    pub fn call(
+        &mut self,
+        capability: &str,
+        method: &str,
+        payload: Value,
+    ) -> Result<Value, SupervisorError> {
+        let id = self.next_request;
+        self.next_request = self
+            .next_request
+            .checked_add(1)
+            .ok_or_else(|| SupervisorError::Io(io::Error::other("plugin request id overflow")))?;
+        let message = PluginMessage::Call {
+            id,
+            capability: capability.into(),
+            method: method.into(),
+            payload,
+        };
+        self.session
+            .authorize(&message)
+            .map_err(SupervisorError::Protocol)?;
+        self.process.send(&message).map_err(SupervisorError::Io)?;
+        match self.process.receive().map_err(SupervisorError::Io)? {
+            PluginMessage::Result {
+                id: received,
+                payload,
+            } if received == id => Ok(payload),
+            PluginMessage::Result { id: received, .. } => {
+                Err(SupervisorError::UnexpectedResponse {
+                    expected: id,
+                    received,
+                })
+            }
+            PluginMessage::Error { code, message, .. } => {
+                Err(SupervisorError::Plugin { code, message })
+            }
+            _ => Err(SupervisorError::Protocol(ProtocolError::ExpectedCall)),
+        }
+    }
+
+    pub fn shutdown(&mut self) -> Result<(), SupervisorError> {
+        self.session
+            .authorize(&PluginMessage::Shutdown)
+            .map_err(SupervisorError::Protocol)?;
+        self.process
+            .send(&PluginMessage::Shutdown)
+            .map_err(SupervisorError::Io)
+    }
+
+    pub fn manifest(&self) -> &PluginManifest {
+        self.session.manifest()
+    }
+}
+
 impl PluginProcess {
     pub fn spawn(program: &std::path::Path, args: &[&str]) -> io::Result<Self> {
         let mut child = Command::new(program)
@@ -358,6 +472,25 @@ mod tests {
                 payload: Value::Null
             }),
             Err(ProtocolError::Closed)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supervisor_round_trips_one_process_call() {
+        let script = r#"read line; printf '%s\n' '{"type":"result","id":1,"payload":{"ok":true}}'"#;
+        let mut supervisor = PluginSupervisor::launch(
+            std::path::Path::new("/bin/sh"),
+            &["-c", script],
+            manifest(&["screen-capture"]),
+            [Capability::ScreenCapture],
+        )
+        .unwrap();
+        assert_eq!(
+            supervisor
+                .call("screen-capture", "capture", Value::Null)
+                .unwrap(),
+            serde_json::json!({"ok": true})
         );
     }
 }
