@@ -9,7 +9,9 @@ use std::{
     collections::BTreeSet,
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Component, Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    time::Duration,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -158,7 +160,7 @@ pub struct PluginSession {
 pub struct PluginProcess {
     child: Child,
     stdin: BufWriter<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    responses: Receiver<io::Result<PluginMessage>>,
 }
 
 pub struct PluginSupervisor {
@@ -263,7 +265,11 @@ impl PluginSupervisor {
             .authorize(&message)
             .map_err(SupervisorError::Protocol)?;
         self.process.send(&message).map_err(SupervisorError::Io)?;
-        match self.process.receive().map_err(SupervisorError::Io)? {
+        match self
+            .process
+            .receive_timeout(Duration::from_secs(30))
+            .map_err(SupervisorError::Io)?
+        {
             PluginMessage::Result {
                 id: received,
                 payload,
@@ -343,10 +349,32 @@ impl PluginProcess {
                 .take()
                 .ok_or_else(|| io::Error::other("plugin stdout unavailable"))?,
         );
+        let (sender, responses) = mpsc::sync_channel(8);
+        std::thread::Builder::new()
+            .name("nuxshot-plugin-reader".into())
+            .spawn(move || {
+                let mut stdout = stdout;
+                loop {
+                    let mut line = String::new();
+                    let result = match stdout.read_line(&mut line) {
+                        Ok(0) => Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "plugin exited",
+                        )),
+                        Ok(_) => serde_json::from_str(line.trim_end()).map_err(io::Error::other),
+                        Err(error) => Err(error),
+                    };
+                    let stop = result.is_err();
+                    if sender.send(result).is_err() || stop {
+                        break;
+                    }
+                }
+            })
+            .map_err(io::Error::other)?;
         Ok(Self {
             child,
             stdin,
-            stdout,
+            responses,
         })
     }
 
@@ -357,14 +385,22 @@ impl PluginProcess {
     }
 
     pub fn receive(&mut self) -> io::Result<PluginMessage> {
-        let mut line = String::new();
-        if self.stdout.read_line(&mut line)? == 0 {
-            return Err(io::Error::new(
+        self.responses.recv().map_err(|_| {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "plugin response reader exited")
+        })?
+    }
+
+    pub fn receive_timeout(&mut self, timeout: Duration) -> io::Result<PluginMessage> {
+        match self.responses.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => {
+                Err(io::Error::new(io::ErrorKind::TimedOut, "plugin response timeout"))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "plugin exited",
-            ));
+                "plugin response reader exited",
+            )),
         }
-        serde_json::from_str(line.trim_end()).map_err(io::Error::other)
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
