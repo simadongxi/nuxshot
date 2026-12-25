@@ -5,7 +5,9 @@ use super::{
         CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError,
         Point, Rect, ShortcutBinding, UserPaths,
     },
-    sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
+    sdk::{
+        CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider,
+    },
 };
 use crate::graphics::Image;
 use std::{
@@ -278,5 +280,39 @@ impl DesktopServices for MacOsDesktop {
             .success()
             .then_some(())
             .ok_or_else(|| PlatformError::Unavailable("无法打开路径".into()))
+    }
+}
+
+/// A long-lived NSStatusItem host. The process owns the AppKit object so the
+/// status item survives after the launching call returns; the returned child
+/// is the lifecycle handle owned by the host.
+pub struct MacOsTray;
+impl TrayProvider for MacOsTray {
+    fn id(&self) -> &'static str {
+        "macos-nsstatusitem-tray"
+    }
+
+    fn start(&self) -> Result<Box<dyn std::any::Any + Send>, PlatformError> {
+        let script = r#"
+use framework "Cocoa"
+use framework "Foundation"
+property NSStatusBar : a reference to current application's NSStatusBar
+property NSVariableStatusItemLength : a reference to current application's NSVariableStatusItemLength
+property NSString : a reference to current application's NSString
+property NSApplication : a reference to current application's NSApplication
+set app to NSApplication's sharedApplication()
+app's setActivationPolicy:current application's NSApplicationActivationPolicyAccessory
+set item to NSStatusBar's systemStatusBar()'s statusItemWithLength:NSVariableStatusItemLength
+item's button()'s setTitle:"NuxShot"
+app's run()
+"#;
+        let child = Command::new("osascript")
+            .args(["-l", "AppleScript", "-e", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| PlatformError::Unavailable(format!("macOS tray unavailable: {error}")))?;
+        Ok(Box::new(child) as Box<dyn std::any::Any + Send>)
     }
 }
