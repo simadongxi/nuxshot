@@ -8,31 +8,49 @@ type Preferences = {
   scroll_pause: number; scroll_interval: number;
 };
 type Settings = { preferences: Preferences; shortcuts: string[] };
+type PlatformStatus = {
+  session: string; capture: string; shortcuts: string; tray: string; architecture: string;
+};
 const params = host.params as {
   settings: Settings; defaults: Settings; logo: string; version: string; tray: boolean;
+  platform?: PlatformStatus;
   shortcuts: { label: string; description: string }[];
+};
+const platform: PlatformStatus = params.platform ?? {
+  session: "未知会话", capture: "自动探测", shortcuts: "未检测", tray: "未检测",
+  architecture: "provider host",
 };
 const draft = signal(params.settings);
 const page = signal(0);
+const revision = signal(0);
 const message = signal("");
 const warning = signal("");
 const saving = signal(false);
 const names = ["通用", "截图与标注", "贴图与识别", "长截图", "快捷键"];
+const descriptions = [
+  "保存位置、通知和托盘行为",
+  "选区辅助、指针和默认标注",
+  "贴图缩放、透明度和文字识别",
+  "滚动拼接的采样与停顿策略",
+  "全局快捷键与桌面注册",
+];
 const colors = ["#ff525d","#ffb832","#1bd79a","#3994ff","#a97aff","#fafafa","#121826"];
 const prefs = () => draft().preferences;
-host.on("shortcuts", value => warning.set(String(value)));
+host.on("shortcuts", (value: unknown) => warning.set(String(value)));
 
 function change(key: keyof Preferences, value: string | number | boolean) {
   draft.set({ ...draft(), preferences: { ...prefs(), [key]: value } });
+  revision.set(revision() + 1);
   message.set("有未保存的修改");
 }
 async function save() {
   const submitted = draft();
+  const submittedRevision = revision();
   saving.set(true);
   try {
     const result = await host.call("save", submitted) as {settings: Settings; warning: string};
     warning.set(result.warning);
-    if (submitted === draft()) {
+    if (submittedRevision === revision()) {
       draft.set(result.settings);
       message.set("设置已保存");
     }
@@ -47,7 +65,7 @@ async function chooseFolder() {
   if (path) change("directory", path);
 }
 function launch(command: string) {
-  host.call("launch", command).catch(e => message.set(e.message));
+  host.call("launch", command).catch((error: unknown) => message.set(error instanceof Error ? error.message : String(error)));
 }
 
 const row = "flex-row items-center justify-between gap-3 min-h-[62px] border-b border-[#edf0f6]";
@@ -55,12 +73,13 @@ const label = "text-sm font-medium text-[#202943]";
 const quiet = "text-xs text-[#64748b]";
 const chip = "px-3 h-8 rounded-lg items-center justify-center hover:bg-[#e6e8fb]";
 const active = "bg-[#e7e7ff] text-[#4338ca]";
+const card = "rounded-xl border border-[#e6e9f2] bg-[#fafbff] p-4";
 
 function Toggle(props: { title: string; field: keyof Preferences }) {
   return <View class={row}>
     <Text class={label}>{props.title}</Text>
     <Switch testID={props.field} accessibilityLabel={props.title} checked={!!prefs()[props.field]}
-      onChange={({checked}) => change(props.field, checked)}
+      onChange={({checked}: {checked: boolean}) => change(props.field, checked)}
       trackClass="w-11 h-6 p-[3px] rounded-full bg-[#c8cfdd] checked:bg-[#5145ee]"
       thumbClass="w-[18px] h-[18px] bg-white rounded-full checked:translate-x-5" />
   </View>;
@@ -79,8 +98,42 @@ function Choice(props: { title: string; field: keyof Preferences; options: (numb
     </View>
   </View>;
 }
+function PlatformCard() {
+  return <View class={card + " gap-3 mb-4"}>
+    <View class="flex-row items-center justify-between">
+      <View class="gap-1">
+        <Text class="text-sm font-semibold text-[#202943]">当前桌面后端</Text>
+        <Text class={quiet}>平台能力通过 host 统一编排</Text>
+      </View>
+      <View class="rounded-full bg-[#e7e7ff] px-3 py-1">
+        <Text class="text-xs font-semibold text-[#4338ca]">{platform.session}</Text>
+      </View>
+    </View>
+    <View class="flex-row gap-4">
+      <View class="flex-1 gap-1">
+        <Text class="text-xs uppercase text-[#94a3b8]">截图</Text>
+        <Text class="text-xs text-[#475569]">{platform.capture}</Text>
+      </View>
+      <View class="flex-1 gap-1">
+        <Text class="text-xs uppercase text-[#94a3b8]">快捷键</Text>
+        <Text class="text-xs text-[#475569]">{platform.shortcuts}</Text>
+      </View>
+    </View>
+    <View class="flex-row gap-4">
+      <View class="flex-1 gap-1">
+        <Text class="text-xs uppercase text-[#94a3b8]">托盘</Text>
+        <Text class="text-xs text-[#475569]">{platform.tray}</Text>
+      </View>
+      <View class="flex-1 gap-1">
+        <Text class="text-xs uppercase text-[#94a3b8]">架构</Text>
+        <Text class="text-xs text-[#475569]">{platform.architecture}</Text>
+      </View>
+    </View>
+  </View>;
+}
 function General() {
   return <View>
+    <PlatformCard />
     <View class={row}>
       <View class="flex-1 gap-1">
         <Text class={label}>截图保存目录</Text>
@@ -142,7 +195,7 @@ function Shortcuts() {
       </View>
       <ShortcutInput testID={"shortcut-" + i} accessibilityLabel={action.label} value={draft().shortcuts[i]}
         class="w-[184px] h-10 rounded-lg border border-[#dfe4f2] bg-[#f7f8fd] items-center justify-center text-sm text-[#27335a] focus:border-[#5145ee]"
-        placeholder="未设置" onChange={({value}) => {
+        placeholder="未设置" onChange={({value}: {value: string}) => {
           const shortcuts = draft().shortcuts.slice();
           shortcuts[i] = value;
           draft.set({...draft(),shortcuts});
@@ -180,17 +233,23 @@ function App() {
             <Text class={i===0 ? "text-sm font-semibold text-white" : label}>{title}</Text>
           </Button>)}
       </View>
-      <Text class="text-xl font-bold text-[#172033] mt-2">{names[page()]}</Text>
+      <View class="mt-2 gap-1">
+        <Text class="text-xl font-bold text-[#172033]">{names[page()]}</Text>
+        <Text class={quiet}>{descriptions[page()]}</Text>
+      </View>
       <Scroll class="flex-1 bg-white rounded-2xl border border-[#e6e9f2]" contentStyle={{padding:18}}>
         {page()===0 ? <General/> : page()===1 ? <Capture/> : page()===2 ? <Pin/> : page()===3 ? <LongShot/> : <Shortcuts/>}
       </Scroll>
-      {warning() ? <Text class="text-xs text-[#b45309]">{warning()}</Text> : null}
+      {warning() ? <View class="rounded-lg border border-[#f5d08a] bg-[#fff9eb] px-3 py-2">
+        <Text class="text-xs text-[#a16207]">{warning()}</Text>
+      </View> : null}
       <View class="flex-row items-center gap-2">
-        <Text class={quiet+" flex-1"}>{message()}</Text>
-        <Button class={chip} onPress={() => {
+        <Text class={quiet+" flex-1"}>{message() || "所有设置已保存"}</Text>
+        <Button class={chip} disabled={saving()} onPress={() => {
           draft.set(params.defaults);
+          revision.set(revision() + 1);
           message.set("已恢复所有默认值，保存后生效");
-        }}><Text class={quiet}>恢复全部默认</Text></Button>
+        }}><Text class={quiet}>恢复默认</Text></Button>
         <Button testID="settings-save" disabled={saving()} onPress={save}
           class="h-10 px-5 rounded-xl justify-center bg-[#5145ee] hover:bg-[#4338ca] disabled:opacity-50">
           <Text class="text-sm font-semibold text-white">{saving() ? "保存中…" : "保存并应用"}</Text>
