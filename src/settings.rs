@@ -21,38 +21,6 @@ fn controls() -> nsh_core::element::Registry {
     ])
 }
 
-fn platform_status(tray: bool) -> Value {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE")
-            .map(|value| value.eq_ignore_ascii_case("wayland"))
-            .unwrap_or(false);
-    let x11 = std::env::var_os("DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE")
-            .map(|value| value.eq_ignore_ascii_case("x11"))
-            .unwrap_or(false);
-    let session = if wayland {
-        "Wayland"
-    } else if x11 {
-        "X11"
-    } else {
-        "未知会话"
-    };
-    let capture = if wayland {
-        "KWin ScreenShot2 / Spectacle 回退"
-    } else if x11 {
-        "X11 桌面 / KWin 窗口截图"
-    } else {
-        "自动探测"
-    };
-    json!({
-        "session": session,
-        "capture": capture,
-        "shortcuts": "KDE KGlobalAccel（可选）",
-        "tray": if tray { "StatusNotifierItem" } else { "未检测到托盘" },
-        "architecture": "Linux host（可插拔改造中）"
-    })
-}
-
 fn parameters(
     settings: &Settings,
     tray: bool,
@@ -66,7 +34,7 @@ fn parameters(
         "defaults": Settings::default(),
         "logo": logo,
         "tray": tray,
-        "platform": platform_status(tray),
+        "platform": crate::platform::current_status(tray),
         "version": env!("CARGO_PKG_VERSION")
     })
     .as_object()

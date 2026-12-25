@@ -5,6 +5,7 @@ mod icons;
 mod native;
 mod output;
 mod panel;
+mod platform;
 mod preferences;
 mod scroll;
 mod settings;

@@ -380,3 +380,17 @@ Every built-in provider runs the same contract suite:
 The desired end state is not “one giant cross-platform backend”. It is a small
 host plus a set of independently testable providers, with NSH supplying a
 shared native UI shell and each desktop supplying only the APIs it owns.
+
+## Current implementation status
+
+The first contract slice is now present in `src/platform/`:
+
+- `contracts.rs` defines data-only capture, clipboard, shortcut and desktop
+  service contracts plus `PlatformServices`.
+- `linux.rs` owns Linux session detection and backend status reporting.
+- `settings.rs` consumes the host-facing status instead of implementing session
+  detection itself.
+
+The legacy Linux providers are still behind the boundary and remain the next
+migration step. This keeps the change behavior-preserving while making the
+interface compile-tested and ready for provider injection.
