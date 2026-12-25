@@ -56,6 +56,12 @@ pub struct CapabilityGrant {
     granted: BTreeSet<Capability>,
 }
 impl CapabilityGrant {
+    pub fn allow(capabilities: impl IntoIterator<Item = Capability>) -> Self {
+        Self {
+            granted: capabilities.into_iter().collect(),
+        }
+    }
+
     pub fn least_privilege(
         manifest: &PluginManifest,
         allowed: impl IntoIterator<Item = Capability>,

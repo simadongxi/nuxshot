@@ -3,8 +3,12 @@
 //! Host-owned provider composition and backend selection.
 
 use super::{
-    core::{Capability, CaptureRequest, CapturedFrame, DisplayInfo, PlatformError, SessionKind},
+    core::{
+        Capability, CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PlatformError,
+        SessionKind,
+    },
     linux_legacy::LegacyLinuxCapture,
+    plugins::CapabilityGrant,
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
 };
 
@@ -19,6 +23,7 @@ pub struct PlatformServices {
 /// selecting X11, KWin or portal code itself.
 pub struct CaptureService {
     provider: Box<dyn CaptureProvider>,
+    grant: CapabilityGrant,
     pub selection: BackendSelection,
 }
 
@@ -26,6 +31,7 @@ impl CaptureService {
     pub fn legacy_linux() -> Self {
         Self {
             provider: Box::new(LegacyLinuxCapture),
+            grant: CapabilityGrant::allow([Capability::ScreenCapture, Capability::WindowCapture]),
             selection: BackendSelection {
                 id: "linux-legacy",
                 reason: "compatibility backend",
@@ -38,6 +44,15 @@ impl CaptureService {
     }
 
     pub fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+        let capability = match &request.target {
+            CaptureTarget::Window(_) => Capability::WindowCapture,
+            CaptureTarget::Desktop | CaptureTarget::Display(_) | CaptureTarget::Area(_) => {
+                Capability::ScreenCapture
+            }
+        };
+        if !self.grant.allows(capability) {
+            return Err(PlatformError::PermissionDenied(capability));
+        }
         self.provider.capture(request)
     }
 }
