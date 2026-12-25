@@ -6,7 +6,9 @@ use super::core::Capability;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     collections::BTreeSet,
+    fs,
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Component, Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -86,6 +88,7 @@ pub enum ManifestError {
     MissingEntrypoint,
     EntrypointTraversal,
     EntrypointNotFound,
+    InvalidJson(String),
     UnknownCapability(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,7 +96,242 @@ pub struct CapabilityGrant {
     granted: BTreeSet<Capability>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, Default)]
+struct PersistedGrant {
+    capabilities: Vec<String>,
+}
+
+/// Durable, host-owned capability approvals. Plugins can request capabilities
+/// but never write this file themselves.
+#[derive(Clone, Debug)]
+pub struct CapabilityGrantStore {
+    path: PathBuf,
+    grants: BTreeMap<String, CapabilityGrant>,
+}
+
+impl CapabilityGrantStore {
+    pub fn load(path: impl Into<PathBuf>) -> io::Result<Self> {
+        let path = path.into();
+        let grants = match fs::read_to_string(&path) {
+            Ok(contents) => serde_json::from_str::<BTreeMap<String, PersistedGrant>>(&contents)
+                .map_err(io::Error::other)?
+                .into_iter()
+                .map(|(id, grant)| {
+                    let capabilities = grant
+                        .capabilities
+                        .into_iter()
+                        .filter_map(|name| parse_capability(&name))
+                        .collect();
+                    (
+                        id,
+                        CapabilityGrant {
+                            granted: capabilities,
+                        },
+                    )
+                })
+                .collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(Self { path, grants })
+    }
+
+    pub fn grant_for(
+        &self,
+        manifest: &PluginManifest,
+        allowed: impl IntoIterator<Item = Capability>,
+    ) -> CapabilityGrant {
+        let requested = manifest.requested_capabilities();
+        let allowed = allowed.into_iter().collect::<BTreeSet<_>>();
+        let persisted = self
+            .grants
+            .get(&manifest.id)
+            .map(|grant| &grant.granted)
+            .cloned()
+            .unwrap_or_default();
+        CapabilityGrant {
+            granted: requested
+                .intersection(&allowed)
+                .copied()
+                .filter(|capability| persisted.contains(capability))
+                .collect(),
+        }
+    }
+
+    pub fn set_grant(&mut self, plugin_id: &str, grant: CapabilityGrant) {
+        self.grants.insert(plugin_id.to_owned(), grant);
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let persisted = self
+            .grants
+            .iter()
+            .map(|(id, grant)| {
+                (
+                    id.clone(),
+                    PersistedGrant {
+                        capabilities: grant.iter().map(capability_name).collect(),
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let temporary = self.path.with_extension("json.tmp");
+        let contents = serde_json::to_vec_pretty(&persisted).map_err(io::Error::other)?;
+        fs::write(&temporary, contents)?;
+        fs::rename(temporary, &self.path)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPackage {
+    pub directory: PathBuf,
+    pub manifest: PluginManifest,
+}
+
+#[derive(Debug)]
+pub enum CatalogError {
+    Io(io::Error),
+    InvalidManifest { path: PathBuf, error: ManifestError },
+    DuplicateId(String),
+    NotDirectory(PathBuf),
+    NotNewer { current: String, candidate: String },
+}
+
+impl std::fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "plugin catalog I/O: {error}"),
+            Self::InvalidManifest { path, error } => {
+                write!(f, "invalid plugin manifest {}: {error:?}", path.display())
+            }
+            Self::DuplicateId(id) => write!(f, "duplicate plugin id: {id}"),
+            Self::NotDirectory(path) => {
+                write!(f, "plugin package is not a directory: {}", path.display())
+            }
+            Self::NotNewer { current, candidate } => {
+                write!(f, "plugin version {candidate} is not newer than {current}")
+            }
+        }
+    }
+}
+impl std::error::Error for CatalogError {}
+
+pub struct PluginCatalog;
+
+impl PluginCatalog {
+    pub fn scan(root: &Path) -> Result<Vec<PluginPackage>, CatalogError> {
+        let mut packages = Vec::new();
+        let entries = fs::read_dir(root).map_err(CatalogError::Io)?;
+        for entry in entries {
+            let entry = entry.map_err(CatalogError::Io)?;
+            let directory = entry.path();
+            if !directory.is_dir() {
+                continue;
+            }
+            let manifest_path = directory.join("manifest.json");
+            if !manifest_path.is_file() {
+                continue;
+            }
+            let contents = fs::read_to_string(&manifest_path).map_err(CatalogError::Io)?;
+            let manifest: PluginManifest =
+                serde_json::from_str(&contents).map_err(|error| CatalogError::InvalidManifest {
+                    path: manifest_path.clone(),
+                    error: ManifestError::InvalidJson(error.to_string()),
+                })?;
+            manifest
+                .validate()
+                .and_then(|_| manifest.entrypoint_path(&directory).map(|_| ()))
+                .map_err(|error| CatalogError::InvalidManifest {
+                    path: manifest_path,
+                    error,
+                })?;
+            if packages
+                .iter()
+                .any(|package: &PluginPackage| package.manifest.id == manifest.id)
+            {
+                return Err(CatalogError::DuplicateId(manifest.id));
+            }
+            packages.push(PluginPackage {
+                directory,
+                manifest,
+            });
+        }
+        packages.sort_by(|left, right| left.manifest.id.cmp(&right.manifest.id));
+        Ok(packages)
+    }
+
+    pub fn find(root: &Path, id: &str) -> Result<Option<PluginPackage>, CatalogError> {
+        Ok(Self::scan(root)?
+            .into_iter()
+            .find(|package| package.manifest.id == id))
+    }
+}
+
+pub struct PluginManager;
+
+impl PluginManager {
+    pub fn replace(
+        source: &Path,
+        root: &Path,
+        current: Option<&PluginManifest>,
+    ) -> Result<PluginPackage, CatalogError> {
+        if !source.is_dir() {
+            return Err(CatalogError::NotDirectory(source.to_owned()));
+        }
+        let source_manifest_path = source.join("manifest.json");
+        let manifest: PluginManifest = serde_json::from_str(
+            &fs::read_to_string(&source_manifest_path).map_err(CatalogError::Io)?,
+        )
+        .map_err(|error| CatalogError::InvalidManifest {
+            path: source_manifest_path.clone(),
+            error: ManifestError::InvalidJson(error.to_string()),
+        })?;
+        manifest
+            .validate()
+            .and_then(|_| manifest.entrypoint_path(source).map(|_| ()))
+            .map_err(|error| CatalogError::InvalidManifest {
+                path: source_manifest_path,
+                error,
+            })?;
+        if let Some(current) = current {
+            if current.id != manifest.id || !is_newer_version(&current.version, &manifest.version) {
+                return Err(CatalogError::NotNewer {
+                    current: current.version.clone(),
+                    candidate: manifest.version.clone(),
+                });
+            }
+        }
+        fs::create_dir_all(root).map_err(CatalogError::Io)?;
+        let destination = root.join(&manifest.id);
+        let staging = root.join(format!(".{}.staging-{}", manifest.id, std::process::id()));
+        if staging.exists() {
+            fs::remove_dir_all(&staging).map_err(CatalogError::Io)?;
+        }
+        copy_tree(source, &staging).map_err(CatalogError::Io)?;
+        if destination.exists() {
+            fs::remove_dir_all(&destination).map_err(CatalogError::Io)?;
+        }
+        fs::rename(&staging, &destination).map_err(CatalogError::Io)?;
+        Ok(PluginPackage {
+            directory: destination,
+            manifest,
+        })
+    }
+}
+
 pub const PROTOCOL_VERSION: u16 = 1;
+pub const SUPPORTED_PROTOCOL_MIN: u16 = PROTOCOL_VERSION;
+pub const SUPPORTED_PROTOCOL_MAX: u16 = PROTOCOL_VERSION;
+
+pub fn negotiate_protocol(offered: u16) -> Result<u16, ProtocolError> {
+    (SUPPORTED_PROTOCOL_MIN..=SUPPORTED_PROTOCOL_MAX)
+        .contains(&offered)
+        .then_some(offered)
+        .ok_or(ProtocolError::VersionMismatch(offered))
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -124,9 +362,7 @@ pub fn validate_hello(message: &PluginMessage) -> Result<&PluginManifest, Protoc
     let PluginMessage::Hello { protocol, manifest } = message else {
         return Err(ProtocolError::ExpectedHello);
     };
-    if *protocol != PROTOCOL_VERSION {
-        return Err(ProtocolError::VersionMismatch(*protocol));
-    }
+    negotiate_protocol(*protocol)?;
     manifest
         .validate()
         .map_err(ProtocolError::InvalidManifest)?;
@@ -194,6 +430,17 @@ impl std::fmt::Display for SupervisorError {
 impl std::error::Error for SupervisorError {}
 
 impl PluginSupervisor {
+    pub fn launch_with_store(
+        program: &Path,
+        args: &[&str],
+        manifest: PluginManifest,
+        allowed: impl IntoIterator<Item = Capability>,
+        store: &CapabilityGrantStore,
+    ) -> Result<Self, SupervisorError> {
+        let grant = store.grant_for(&manifest, allowed);
+        Self::launch_with_grant(program, args, manifest, grant)
+    }
+
     pub fn launch_from_manifest(
         plugin_dir: &Path,
         args: &[&str],
@@ -221,6 +468,20 @@ impl PluginSupervisor {
             .validate()
             .map_err(ProtocolError::InvalidManifest)
             .map_err(SupervisorError::Protocol)?;
+        let grant = CapabilityGrant::least_privilege(&manifest, allowed);
+        Self::launch_with_grant(program, args, manifest, grant)
+    }
+
+    fn launch_with_grant(
+        program: &Path,
+        args: &[&str],
+        manifest: PluginManifest,
+        grant: CapabilityGrant,
+    ) -> Result<Self, SupervisorError> {
+        manifest
+            .validate()
+            .map_err(ProtocolError::InvalidManifest)
+            .map_err(SupervisorError::Protocol)?;
         let mut process = PluginProcess::spawn(program, args).map_err(SupervisorError::Io)?;
         process
             .send(&PluginMessage::Hello {
@@ -228,12 +489,12 @@ impl PluginSupervisor {
                 manifest: manifest.clone(),
             })
             .map_err(SupervisorError::Io)?;
-        let session = PluginSession::handshake(
+        let session = PluginSession::handshake_with_grant(
             &PluginMessage::Hello {
                 protocol: PROTOCOL_VERSION,
                 manifest,
             },
-            allowed,
+            grant,
         )
         .map_err(SupervisorError::Protocol)?;
         Ok(Self {
@@ -386,16 +647,20 @@ impl PluginProcess {
 
     pub fn receive(&mut self) -> io::Result<PluginMessage> {
         self.responses.recv().map_err(|_| {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "plugin response reader exited")
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "plugin response reader exited",
+            )
         })?
     }
 
     pub fn receive_timeout(&mut self, timeout: Duration) -> io::Result<PluginMessage> {
         match self.responses.recv_timeout(timeout) {
             Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => {
-                Err(io::Error::new(io::ErrorKind::TimedOut, "plugin response timeout"))
-            }
+            Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "plugin response timeout",
+            )),
             Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "plugin response reader exited",
@@ -421,8 +686,17 @@ impl PluginSession {
         allowed: impl IntoIterator<Item = Capability>,
     ) -> Result<Self, ProtocolError> {
         let manifest = validate_hello(message)?.clone();
+        let grant = CapabilityGrant::least_privilege(&manifest, allowed);
+        Self::handshake_with_grant(message, grant)
+    }
+
+    pub fn handshake_with_grant(
+        message: &PluginMessage,
+        grant: CapabilityGrant,
+    ) -> Result<Self, ProtocolError> {
+        let manifest = validate_hello(message)?.clone();
         Ok(Self {
-            grant: CapabilityGrant::least_privilege(&manifest, allowed),
+            grant,
             manifest,
             closed: false,
         })
@@ -505,6 +779,60 @@ fn parse_capability(value: &str) -> Option<Capability> {
         _ => return None,
     })
 }
+
+fn capability_name(capability: Capability) -> String {
+    match capability {
+        Capability::ScreenCapture => "screen-capture",
+        Capability::WindowCapture => "window-capture",
+        Capability::GlobalShortcuts => "global-shortcuts",
+        Capability::Clipboard => "clipboard",
+        Capability::Notifications => "notifications",
+        Capability::Tray => "tray",
+        Capability::FileSystem => "filesystem",
+    }
+    .into()
+}
+
+fn is_newer_version(current: &str, candidate: &str) -> bool {
+    let parse = |value: &str| {
+        value
+            .split(['.', '-', '+'])
+            .map(|part| match part.parse::<u64>() {
+                Ok(value) => value,
+                Err(_) => 0,
+            })
+            .collect::<Vec<_>>()
+    };
+    parse(candidate) > parse(current)
+}
+
+fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "plugin packages may not contain symlinks",
+            ));
+        }
+        if file_type.is_dir() {
+            copy_tree(&source_path, &destination_path)?;
+        } else if file_type.is_file() {
+            fs::copy(source_path, destination_path)?;
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unsupported plugin package entry",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
