@@ -26,17 +26,123 @@ pub struct PlatformServices {
     pub tray: Box<dyn TrayProvider>,
 }
 
+struct GuardedClipboard {
+    inner: Box<dyn ClipboardProvider>,
+    grant: CapabilityGrant,
+}
+impl ClipboardProvider for GuardedClipboard {
+    fn id(&self) -> &'static str {
+        self.inner.id()
+    }
+    fn read_image(&self) -> Result<Option<super::core::PixelBuffer>, PlatformError> {
+        if !self.grant.allows(Capability::Clipboard) {
+            return Err(PlatformError::PermissionDenied(Capability::Clipboard));
+        }
+        self.inner.read_image()
+    }
+    fn write_image(&self, image: &super::core::PixelBuffer) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::Clipboard) {
+            return Err(PlatformError::PermissionDenied(Capability::Clipboard));
+        }
+        self.inner.write_image(image)
+    }
+    fn write_text(&self, value: &str) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::Clipboard) {
+            return Err(PlatformError::PermissionDenied(Capability::Clipboard));
+        }
+        self.inner.write_text(value)
+    }
+}
+
+struct GuardedShortcuts {
+    inner: Box<dyn ShortcutProvider>,
+    grant: CapabilityGrant,
+}
+impl ShortcutProvider for GuardedShortcuts {
+    fn id(&self) -> &'static str {
+        self.inner.id()
+    }
+    fn register(&self, bindings: &[super::core::ShortcutBinding]) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::GlobalShortcuts) {
+            return Err(PlatformError::PermissionDenied(Capability::GlobalShortcuts));
+        }
+        self.inner.register(bindings)
+    }
+}
+
+struct GuardedDesktop {
+    inner: Box<dyn DesktopServices>,
+    grant: CapabilityGrant,
+}
+impl DesktopServices for GuardedDesktop {
+    fn paths(&self) -> Result<super::core::UserPaths, PlatformError> {
+        if !self.grant.allows(Capability::FileSystem) {
+            return Err(PlatformError::PermissionDenied(Capability::FileSystem));
+        }
+        self.inner.paths()
+    }
+    fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::Notifications) {
+            return Err(PlatformError::PermissionDenied(Capability::Notifications));
+        }
+        self.inner.notify(title, body)
+    }
+    fn open_path(&self, path: &std::path::Path) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::FileSystem) {
+            return Err(PlatformError::PermissionDenied(Capability::FileSystem));
+        }
+        self.inner.open_path(path)
+    }
+}
+
+struct GuardedTray {
+    inner: Box<dyn TrayProvider>,
+    grant: CapabilityGrant,
+}
+impl TrayProvider for GuardedTray {
+    fn id(&self) -> &'static str {
+        self.inner.id()
+    }
+    fn start(&self) -> Result<Box<dyn std::any::Any + Send>, PlatformError> {
+        if !self.grant.allows(Capability::Tray) {
+            return Err(PlatformError::PermissionDenied(Capability::Tray));
+        }
+        self.inner.start()
+    }
+}
+
 impl PlatformServices {
     pub fn linux() -> Result<Self, PlatformError> {
         let connection = Connection::session().map_err(|error| {
             PlatformError::Unavailable(format!("session bus unavailable: {error}"))
         })?;
+        let grant = CapabilityGrant::allow([
+            Capability::ScreenCapture,
+            Capability::WindowCapture,
+            Capability::Clipboard,
+            Capability::GlobalShortcuts,
+            Capability::Notifications,
+            Capability::Tray,
+            Capability::FileSystem,
+        ]);
         Ok(Self {
             capture: Box::new(CaptureService::linux()),
-            clipboard: Box::new(LinuxClipboard),
-            shortcuts: Box::new(KdeGlobalShortcuts::new(connection)),
-            desktop: Box::new(LegacyLinuxDesktop),
-            tray: Box::new(StatusNotifierTray),
+            clipboard: Box::new(GuardedClipboard {
+                inner: Box::new(LinuxClipboard),
+                grant: grant.clone(),
+            }),
+            shortcuts: Box::new(GuardedShortcuts {
+                inner: Box::new(KdeGlobalShortcuts::new(connection)),
+                grant: grant.clone(),
+            }),
+            desktop: Box::new(GuardedDesktop {
+                inner: Box::new(LegacyLinuxDesktop),
+                grant: grant.clone(),
+            }),
+            tray: Box::new(GuardedTray {
+                inner: Box::new(StatusNotifierTray),
+                grant,
+            }),
         })
     }
 }
