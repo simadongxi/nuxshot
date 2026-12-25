@@ -307,14 +307,29 @@ impl PluginManager {
         fs::create_dir_all(root).map_err(CatalogError::Io)?;
         let destination = root.join(&manifest.id);
         let staging = root.join(format!(".{}.staging-{}", manifest.id, std::process::id()));
+        let backup = root.join(format!(".{}.backup-{}", manifest.id, std::process::id()));
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(CatalogError::Io)?;
         }
-        copy_tree(source, &staging).map_err(CatalogError::Io)?;
-        if destination.exists() {
-            fs::remove_dir_all(&destination).map_err(CatalogError::Io)?;
+        if let Err(error) = copy_tree(source, &staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(CatalogError::Io(error));
         }
-        fs::rename(&staging, &destination).map_err(CatalogError::Io)?;
+        if destination.exists() {
+            if backup.exists() {
+                fs::remove_dir_all(&backup).map_err(CatalogError::Io)?;
+            }
+            fs::rename(&destination, &backup).map_err(CatalogError::Io)?;
+        }
+        if let Err(error) = fs::rename(&staging, &destination) {
+            if backup.exists() {
+                let _ = fs::rename(&backup, &destination);
+            }
+            return Err(CatalogError::Io(error));
+        }
+        if backup.exists() {
+            fs::remove_dir_all(&backup).map_err(CatalogError::Io)?;
+        }
         Ok(PluginPackage {
             directory: destination,
             manifest,
