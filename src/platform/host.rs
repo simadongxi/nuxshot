@@ -7,17 +7,38 @@ use super::{
         Capability, CaptureRequest, CaptureTarget, CapturedFrame, DisplayInfo, PlatformError,
         SessionKind,
     },
+    linux_clipboard::LinuxClipboard,
+    linux_desktop::LegacyLinuxDesktop,
     linux_legacy::LegacyLinuxCapture,
     linux_portal::PortalCapture,
+    linux_shortcuts::KdeGlobalShortcuts,
+    linux_tray::StatusNotifierTray,
     plugins::CapabilityGrant,
-    sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
+    sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
 };
+use zbus::blocking::Connection;
 
 pub struct PlatformServices {
     pub capture: Box<dyn CaptureProvider>,
     pub clipboard: Box<dyn ClipboardProvider>,
     pub shortcuts: Box<dyn ShortcutProvider>,
     pub desktop: Box<dyn DesktopServices>,
+    pub tray: Box<dyn TrayProvider>,
+}
+
+impl PlatformServices {
+    pub fn linux() -> Result<Self, PlatformError> {
+        let connection = Connection::session().map_err(|error| {
+            PlatformError::Unavailable(format!("session bus unavailable: {error}"))
+        })?;
+        Ok(Self {
+            capture: Box::new(CaptureService::linux()),
+            clipboard: Box::new(LinuxClipboard),
+            shortcuts: Box::new(KdeGlobalShortcuts::new(connection)),
+            desktop: Box::new(LegacyLinuxDesktop),
+            tray: Box::new(StatusNotifierTray),
+        })
+    }
 }
 
 /// The host-owned capture seam. The editor talks to this wrapper rather than
@@ -105,6 +126,18 @@ impl CaptureService {
             include_cursor: false,
             include_decoration: true,
         })
+    }
+}
+
+impl CaptureProvider for CaptureService {
+    fn id(&self) -> &'static str {
+        self.selection.id
+    }
+    fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+        self.displays()
+    }
+    fn capture(&self, request: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+        CaptureService::capture(self, request)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
