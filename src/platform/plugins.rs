@@ -285,7 +285,12 @@ impl PluginSupervisor {
         if self.session.is_closed() {
             return Ok(());
         }
-        if self.process.try_wait().map_err(SupervisorError::Io)?.is_some() {
+        if self
+            .process
+            .try_wait()
+            .map_err(SupervisorError::Io)?
+            .is_some()
+        {
             self.session.closed = true;
             return Ok(());
         }
@@ -499,7 +504,10 @@ mod tests {
         std::fs::write(&entrypoint, b"#!/bin/sh\n").unwrap();
         let mut plugin = manifest(&[]);
         plugin.entrypoint = Some("plugin".into());
-        assert_eq!(plugin.entrypoint_path(directory.path()).unwrap(), entrypoint);
+        assert_eq!(
+            plugin.entrypoint_path(directory.path()).unwrap(),
+            entrypoint
+        );
         plugin.entrypoint = Some("../outside".into());
         assert_eq!(
             plugin.entrypoint_path(directory.path()).unwrap_err(),

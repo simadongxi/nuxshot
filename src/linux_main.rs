@@ -189,6 +189,36 @@ fn contract_fullscreen() -> Result<Image> {
     contract_frame_image(frame)
 }
 
+fn diagnose() -> Result<()> {
+    let capture = platform::host::CaptureService::linux();
+    let mut status = platform::current_status(false)
+        .as_object()
+        .cloned()
+        .context("平台诊断状态无效")?;
+    status.insert(
+        "capture_backend".into(),
+        serde_json::Value::String(capture.selection.id.into()),
+    );
+    status.insert(
+        "capture_fallback".into(),
+        serde_json::Value::String("unsupported target -> compatibility provider".into()),
+    );
+    status.insert(
+        "capabilities".into(),
+        serde_json::json!([
+            "screen-capture",
+            "window-capture",
+            "clipboard",
+            "global-shortcuts",
+            "notifications",
+            "tray",
+            "filesystem"
+        ]),
+    );
+    println!("{}", serde_json::to_string_pretty(&status)?);
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let command = args.next().unwrap_or_else(|| "open".into());
@@ -207,6 +237,7 @@ fn run() -> Result<()> {
   edit PNG         标注图片
   ocr PNG / qr PNG 识别文字或条码
   pictures         打开截图目录
+  diagnose         输出当前平台后端与能力诊断
   tray             仅启动托盘和全局快捷键服务"
             );
             return Ok(());
@@ -229,6 +260,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
         "pictures" => return output::open(&output::directory()?),
+        "diagnose" => return diagnose(),
         "tray" | "open" | "settings" | "gui" => return settings::run(cmd == "tray"),
         _ => (),
     }
