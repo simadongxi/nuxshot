@@ -404,10 +404,15 @@ The first implementation slices are now present in `src/platform/`:
   `PluginSession` lifecycle with capability authorization and shutdown.
 - `ui/App.tsx` uses a typed host API for save, directory selection and launch
   intents, keeping platform side effects in Rust.
-- `windows.rs` and `macos.rs` define explicit native provider boundaries and
-  typed unsupported errors; they do not claim native API implementation yet.
-- `.github/workflows/ci.yml` validates Linux build/test/TSX and target packaging
-  manifests on Windows/macOS; WiX and `.app` packaging manifests are checked in.
+- `macos.rs` uses `screencapture`, `pbpaste`/`pbcopy`, `osascript` and `open`;
+  `windows.rs` uses PowerShell/.NET screen, clipboard and shell bridges. Global
+  hotkey registration and full display enumeration still need their native
+  event-loop bindings.
+- `src/main.rs` and `build.rs` isolate Linux-only NSH/GTK dependencies, so the
+  Windows/macOS host now cross-checks without pulling Linux libraries.
+- `.github/workflows/ci.yml` validates Linux build/test/TSX and runs real
+  `cargo check --target` jobs on Windows/macOS; WiX and `.app` manifests are
+  checked in.
 
 The tray provider, native Windows/macOS API calls, external process transport,
 and real desktop integration tests remain open. The legacy Linux provider
