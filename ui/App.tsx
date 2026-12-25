@@ -20,6 +20,14 @@ type Preferences = {
   scroll_interval: number;
 };
 type Settings = { preferences: Preferences; shortcuts: string[] };
+type SaveResult = { settings: Settings; warning: string };
+type LaunchCommand =
+  "capture" | "delay" | "window" | "full" | "pin" | "pictures" | "kde";
+type HostApi = {
+  save(settings: Settings): Promise<SaveResult>;
+  chooseDirectory(): Promise<string | null>;
+  launch(command: LaunchCommand): Promise<unknown>;
+};
 type PlatformStatus = {
   session: string;
   capture: string;
@@ -50,6 +58,13 @@ const message = signal("");
 const warning = signal("");
 const saving = signal(false);
 const names = ["通用", "截图与标注", "贴图与识别", "长截图", "快捷键"];
+const quickActions: { title: string; command: LaunchCommand }[] = [
+  { title: "区域截图", command: "capture" },
+  { title: "全屏", command: "full" },
+  { title: "活动窗口", command: "window" },
+  { title: "延迟截图", command: "delay" },
+  { title: "贴图", command: "pin" },
+];
 const descriptions = [
   "保存位置、通知和托盘行为",
   "选区辅助、指针和默认标注",
@@ -67,9 +82,16 @@ const colors = [
   "#121826",
 ];
 const prefs = () => draft().preferences;
-host.on("shortcuts", (value: unknown) => warning.set(String(value)));
+const api: HostApi = {
+  save: (settings) => host.call("save", settings) as Promise<SaveResult>,
+  chooseDirectory: () => host.call("directory") as Promise<string | null>,
+  launch: (command) => host.call("launch", command),
+};
+host.on("shortcuts", (value: unknown) => {
+  warning.set(typeof value === "string" ? value : String(value));
+});
 
-function change(key: keyof Preferences, value: string | number | boolean) {
+function change<K extends keyof Preferences>(key: K, value: Preferences[K]) {
   draft.set({ ...draft(), preferences: { ...prefs(), [key]: value } });
   revision.set(revision() + 1);
   message.set("有未保存的修改");
@@ -79,10 +101,7 @@ async function save() {
   const submittedRevision = revision();
   saving.set(true);
   try {
-    const result = (await host.call("save", submitted)) as {
-      settings: Settings;
-      warning: string;
-    };
+    const result = await api.save(submitted);
     warning.set(result.warning);
     if (submittedRevision === revision()) {
       draft.set(result.settings);
@@ -95,12 +114,12 @@ async function save() {
   }
 }
 async function chooseFolder() {
-  const path = (await host.call("directory")) as string | null;
+  const path = await api.chooseDirectory();
   if (path) change("directory", path);
 }
-function launch(command: string) {
-  host
-    .call("launch", command)
+function launch(command: LaunchCommand) {
+  api
+    .launch(command)
     .catch((error: unknown) =>
       message.set(error instanceof Error ? error.message : String(error)),
     );
@@ -124,7 +143,7 @@ function Toggle(props: { title: string; field: keyof Preferences }) {
         accessibilityLabel={props.title}
         checked={!!prefs()[props.field]}
         onChange={({ checked }: { checked: boolean }) =>
-          change(props.field, checked)
+          change(props.field, checked as Preferences[typeof props.field])
         }
         trackClass="w-11 h-6 p-[3px] rounded-full bg-[#c8cfdd] checked:bg-[#5145ee]"
         thumbClass="w-[18px] h-[18px] bg-white rounded-full checked:translate-x-5"
@@ -151,7 +170,9 @@ function Choice(props: {
               (props.labels?.[i] ?? String(value) + (props.unit ?? ""))
             }
             class={chip + (prefs()[props.field] === value ? " " + active : "")}
-            onPress={() => change(props.field, value)}
+            onPress={() =>
+              change(props.field, value as Preferences[typeof props.field])
+            }
           >
             <Text
               class={
@@ -395,27 +416,23 @@ function App() {
       </View>
       <View class="flex-1 p-6 gap-4">
         <View class="flex-row items-center gap-2">
-          {["区域截图", "全屏", "活动窗口", "延迟截图", "贴图"].map(
-            (title, i) => (
-              <Button
-                class={
-                  "flex-1 h-10 items-center justify-center rounded-xl active:opacity-70 " +
-                  (i === 0
-                    ? "bg-[#5145ee] hover:bg-[#4338ca]"
-                    : "bg-[#e9ecf6] hover:bg-[#dfe3f2]")
-                }
-                onPress={() =>
-                  launch(["capture", "full", "window", "delay", "pin"][i])
-                }
+          {quickActions.map(({ title, command }, i) => (
+            <Button
+              class={
+                "flex-1 h-10 items-center justify-center rounded-xl active:opacity-70 " +
+                (i === 0
+                  ? "bg-[#5145ee] hover:bg-[#4338ca]"
+                  : "bg-[#e9ecf6] hover:bg-[#dfe3f2]")
+              }
+              onPress={() => launch(command)}
+            >
+              <Text
+                class={i === 0 ? "text-sm font-semibold text-white" : label}
               >
-                <Text
-                  class={i === 0 ? "text-sm font-semibold text-white" : label}
-                >
-                  {title}
-                </Text>
-              </Button>
-            ),
-          )}
+                {title}
+              </Text>
+            </Button>
+          ))}
         </View>
         <View class="mt-2 gap-1">
           <Text class="text-xl font-bold text-[#172033]">{names[page()]}</Text>
