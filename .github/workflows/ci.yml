@@ -49,6 +49,8 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Validate Cargo target metadata
         run: cargo metadata --locked --no-deps --format-version 1 --filter-platform ${{ matrix.target }}
+      - name: Cross-target compile
+        run: cargo check --locked --target ${{ matrix.target }}
       - name: Validate packaging manifest
         shell: bash
         run: test -f packaging/${{ matrix.packaging_dir }}/README.md
