@@ -5,7 +5,11 @@
 use super::core::Capability;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    io::{self, BufRead, BufReader, BufWriter, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PluginManifest {
@@ -118,6 +122,69 @@ pub struct PluginSession {
     manifest: PluginManifest,
     grant: CapabilityGrant,
     closed: bool,
+}
+
+/// Newline-delimited JSON transport for an out-of-process plugin.
+pub struct PluginProcess {
+    child: Child,
+    stdin: BufWriter<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl PluginProcess {
+    pub fn spawn(program: &std::path::Path, args: &[&str]) -> io::Result<Self> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let stdin = BufWriter::new(
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("plugin stdin unavailable"))?,
+        );
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| io::Error::other("plugin stdout unavailable"))?,
+        );
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+        })
+    }
+
+    pub fn send(&mut self, message: &PluginMessage) -> io::Result<()> {
+        serde_json::to_writer(&mut self.stdin, message).map_err(io::Error::other)?;
+        self.stdin.write_all(b"\n")?;
+        self.stdin.flush()
+    }
+
+    pub fn receive(&mut self) -> io::Result<PluginMessage> {
+        let mut line = String::new();
+        if self.stdout.read_line(&mut line)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "plugin exited",
+            ));
+        }
+        serde_json::from_str(line.trim_end()).map_err(io::Error::other)
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
+    }
+}
+
+impl Drop for PluginProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl PluginSession {
