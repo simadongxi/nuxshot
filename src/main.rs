@@ -58,6 +58,27 @@ mod platform;
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("NuxShot native provider host is not wired for this target yet");
-    std::process::exit(2);
+    let command = std::env::args().nth(1).unwrap_or_else(|| "diagnose".into());
+    if matches!(command.as_str(), "--version" | "-V") {
+        println!("NuxShot {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let services = match platform::host::PlatformServices::current() {
+        Ok(services) => services,
+        Err(error) => {
+            eprintln!("NuxShot: {error}");
+            std::process::exit(1);
+        }
+    };
+    if command == "diagnose" {
+        println!(
+            "{{\"capture\":\"{}\",\"clipboard\":\"{}\",\"shortcuts\":\"{}\",\"tray\":\"{}\"}}",
+            services.capture.id(),
+            services.clipboard.id(),
+            services.shortcuts.id(),
+            services.tray.id()
+        );
+        return;
+    }
+    eprintln!("NuxShot native host is ready; command '{command}' needs the platform UI shell");
 }
