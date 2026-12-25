@@ -16,6 +16,7 @@ use super::{
     plugins::CapabilityGrant,
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider, TrayProvider},
 };
+use std::{path::Path, sync::OnceLock};
 use zbus::blocking::Connection;
 
 pub struct PlatformServices {
@@ -25,6 +26,8 @@ pub struct PlatformServices {
     pub desktop: Box<dyn DesktopServices>,
     pub tray: Box<dyn TrayProvider>,
 }
+
+static LINUX_SERVICES: OnceLock<Result<PlatformServices, PlatformError>> = OnceLock::new();
 
 struct GuardedClipboard {
     inner: Box<dyn ClipboardProvider>,
@@ -112,6 +115,43 @@ impl TrayProvider for GuardedTray {
 }
 
 impl PlatformServices {
+    /// Return the process-wide Linux service bundle. Keeping one host-owned
+    /// bundle prevents business code from constructing provider objects (and
+    /// opening extra D-Bus connections) for every clipboard or notification.
+    pub fn linux_shared() -> Result<&'static Self, PlatformError> {
+        LINUX_SERVICES
+            .get_or_init(Self::linux)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub fn read_clipboard_image(&self) -> Result<Option<super::core::PixelBuffer>, PlatformError> {
+        self.clipboard.read_image()
+    }
+
+    pub fn write_clipboard_image(
+        &self,
+        image: &super::core::PixelBuffer,
+    ) -> Result<(), PlatformError> {
+        self.clipboard.write_image(image)
+    }
+
+    pub fn write_clipboard_text(&self, value: &str) -> Result<(), PlatformError> {
+        self.clipboard.write_text(value)
+    }
+
+    pub fn paths(&self) -> Result<super::core::UserPaths, PlatformError> {
+        self.desktop.paths()
+    }
+
+    pub fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError> {
+        self.desktop.notify(title, body)
+    }
+
+    pub fn open_path(&self, path: &Path) -> Result<(), PlatformError> {
+        self.desktop.open_path(path)
+    }
+
     pub fn linux() -> Result<Self, PlatformError> {
         let connection = Connection::session().map_err(|error| {
             PlatformError::Unavailable(format!("session bus unavailable: {error}"))
@@ -151,6 +191,7 @@ impl PlatformServices {
 /// selecting X11, KWin or portal code itself.
 pub struct CaptureService {
     provider: Box<dyn CaptureProvider>,
+    fallback: Option<Box<dyn CaptureProvider>>,
     grant: CapabilityGrant,
     pub selection: BackendSelection,
 }
@@ -171,6 +212,7 @@ impl CaptureService {
     ) -> Self {
         Self {
             provider,
+            fallback: None,
             grant,
             selection,
         }
@@ -180,9 +222,14 @@ impl CaptureService {
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             && let Ok(provider) = PortalCapture::connect()
         {
+            let fallback = Self::legacy_linux();
             return Self {
                 provider: Box::new(provider),
-                grant: CapabilityGrant::allow([Capability::ScreenCapture]),
+                fallback: Some(fallback.provider),
+                grant: CapabilityGrant::allow([
+                    Capability::ScreenCapture,
+                    Capability::WindowCapture,
+                ]),
                 selection: BackendSelection {
                     id: "linux-portal",
                     reason: "Wayland portal is available",
@@ -195,6 +242,7 @@ impl CaptureService {
     pub fn legacy_linux() -> Self {
         Self {
             provider: Box::new(LegacyLinuxCapture),
+            fallback: None,
             grant: CapabilityGrant::allow([Capability::ScreenCapture, Capability::WindowCapture]),
             selection: BackendSelection {
                 id: "linux-legacy",
@@ -217,7 +265,15 @@ impl CaptureService {
         if !self.grant.allows(capability) {
             return Err(PlatformError::PermissionDenied(capability));
         }
-        self.provider.capture(request)
+        match self.provider.capture(request.clone()) {
+            Ok(frame) => Ok(frame),
+            Err(PlatformError::Unsupported(_)) => self
+                .fallback
+                .as_ref()
+                .ok_or(PlatformError::Unsupported("capture target"))?
+                .capture(request),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn execute(&self, action: CaptureAction) -> Result<CapturedFrame, PlatformError> {
@@ -348,6 +404,57 @@ mod tests {
                 h: 4.
             }))
         );
+    }
+
+    #[test]
+    fn unsupported_primary_capture_uses_compatibility_fallback() {
+        struct Unsupported;
+        impl CaptureProvider for Unsupported {
+            fn id(&self) -> &'static str {
+                "portal"
+            }
+            fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+                Ok(Vec::new())
+            }
+            fn capture(&self, _: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+                Err(PlatformError::Unsupported("area"))
+            }
+        }
+        struct Fallback;
+        impl CaptureProvider for Fallback {
+            fn id(&self) -> &'static str {
+                "legacy"
+            }
+            fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+                Ok(Vec::new())
+            }
+            fn capture(&self, _: CaptureRequest) -> Result<CapturedFrame, PlatformError> {
+                Ok(CapturedFrame {
+                    pixels: super::super::core::PixelBuffer::new(1, 1, vec![0; 4]).unwrap(),
+                    origin: super::super::core::Point::default(),
+                    scale: 1.,
+                    source: "fallback".into(),
+                })
+            }
+        }
+        let service = CaptureService {
+            provider: Box::new(Unsupported),
+            fallback: Some(Box::new(Fallback)),
+            grant: CapabilityGrant::allow([Capability::ScreenCapture]),
+            selection: BackendSelection {
+                id: "portal",
+                reason: "primary",
+            },
+        };
+        let frame = service
+            .execute(CaptureAction::Area(super::super::core::Rect {
+                x: 0.,
+                y: 0.,
+                w: 1.,
+                h: 1.,
+            }))
+            .unwrap();
+        assert_eq!(frame.source, "fallback");
     }
 
     #[test]

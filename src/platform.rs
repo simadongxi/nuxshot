@@ -1,6 +1,5 @@
 //! Host-facing platform boundary.
 
-#[cfg(target_os = "linux")]
 #[path = "platform/contracts.rs"]
 pub mod contracts;
 #[path = "platform/core.rs"]

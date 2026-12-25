@@ -1,10 +1,4 @@
-use crate::{
-    graphics::Image,
-    platform::{
-        linux_clipboard::LinuxClipboard,
-        sdk::{ClipboardProvider, DesktopServices},
-    },
-};
+use crate::graphics::Image;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{CStr, c_void},
@@ -15,7 +9,8 @@ use std::{
 use tempfile::{Builder, NamedTempFile};
 
 pub fn notify(message: &str) {
-    let _ = crate::platform::linux_desktop::LegacyLinuxDesktop.notify("NuxShot", message);
+    let _ = crate::platform::host::PlatformServices::linux_shared()
+        .and_then(|services| services.notify("NuxShot", message));
 }
 pub fn success(message: &str) {
     if crate::preferences::current().notifications {
@@ -28,8 +23,8 @@ pub fn directory() -> Result<PathBuf> {
         std::fs::create_dir_all(configured)?;
         return Ok(configured.clone());
     }
-    let dir = crate::platform::linux_desktop::LegacyLinuxDesktop
-        .paths()
+    let dir = crate::platform::host::PlatformServices::linux_shared()
+        .and_then(|services| services.paths())
         .map_err(|error| anyhow::anyhow!(error.to_string()))?
         .pictures_dir
         .join("NuxShot");
@@ -54,9 +49,9 @@ pub fn png(image: &Image) -> Result<NamedTempFile> {
     Ok(file)
 }
 pub fn copy(image: &Image) -> Result<()> {
-    let provider = LinuxClipboard;
-    provider
-        .write_image(
+    crate::platform::host::PlatformServices::linux_shared()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .write_clipboard_image(
             &crate::platform::core::PixelBuffer::new(
                 image.w as u32,
                 image.h as u32,
@@ -72,13 +67,15 @@ pub fn copy(image: &Image) -> Result<()> {
 }
 pub fn text(value: &str) -> Result<()> {
     ensure!(!value.trim().is_empty(), "选区内未识别到文字");
-    LinuxClipboard
-        .write_text(value)
+    crate::platform::host::PlatformServices::linux_shared()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .write_clipboard_text(value)
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 pub fn paste() -> Result<Image> {
-    let pixels = LinuxClipboard
-        .read_image()
+    let pixels = crate::platform::host::PlatformServices::linux_shared()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .read_clipboard_image()
         .map_err(|error| anyhow::anyhow!(error.to_string()))?
         .context("剪贴板里没有 PNG 图像")?;
     Image::from_bytes(pixels.width as i32, pixels.height as i32, &pixels.rgba)
@@ -188,7 +185,8 @@ pub fn stdin_image() -> Result<Image> {
     Image::load(f.path())
 }
 pub fn open(path: &Path) -> Result<()> {
-    crate::platform::linux_desktop::LegacyLinuxDesktop
+    crate::platform::host::PlatformServices::linux_shared()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
         .open_path(path)
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }

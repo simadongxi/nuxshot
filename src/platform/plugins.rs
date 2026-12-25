@@ -143,6 +143,7 @@ pub enum SupervisorError {
     Protocol(ProtocolError),
     Plugin { code: String, message: String },
     UnexpectedResponse { expected: u64, received: u64 },
+    ProcessExited { code: Option<i32> },
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -154,6 +155,7 @@ impl std::fmt::Display for SupervisorError {
             Self::UnexpectedResponse { expected, received } => {
                 write!(f, "plugin response id {received}, expected {expected}")
             }
+            Self::ProcessExited { code } => write!(f, "plugin exited (code {code:?})"),
         }
     }
 }
@@ -198,6 +200,7 @@ impl PluginSupervisor {
         method: &str,
         payload: Value,
     ) -> Result<Value, SupervisorError> {
+        self.ensure_running()?;
         let id = self.next_request;
         self.next_request = self
             .next_request
@@ -232,12 +235,35 @@ impl PluginSupervisor {
     }
 
     pub fn shutdown(&mut self) -> Result<(), SupervisorError> {
+        if self.session.is_closed() {
+            return Ok(());
+        }
+        if self.process.try_wait().map_err(SupervisorError::Io)?.is_some() {
+            self.session.closed = true;
+            return Ok(());
+        }
         self.session
             .authorize(&PluginMessage::Shutdown)
             .map_err(SupervisorError::Protocol)?;
         self.process
             .send(&PluginMessage::Shutdown)
             .map_err(SupervisorError::Io)
+    }
+
+    pub fn is_running(&mut self) -> Result<bool, SupervisorError> {
+        self.process
+            .try_wait()
+            .map(|status| status.is_none())
+            .map_err(SupervisorError::Io)
+    }
+
+    fn ensure_running(&mut self) -> Result<(), SupervisorError> {
+        match self.process.try_wait().map_err(SupervisorError::Io)? {
+            Some(status) => Err(SupervisorError::ProcessExited {
+                code: status.code(),
+            }),
+            None => Ok(()),
+        }
     }
 
     pub fn manifest(&self) -> &PluginManifest {
