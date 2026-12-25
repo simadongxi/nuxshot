@@ -198,6 +198,10 @@ impl PluginSupervisor {
         manifest: PluginManifest,
         allowed: impl IntoIterator<Item = Capability>,
     ) -> Result<Self, SupervisorError> {
+        manifest
+            .validate()
+            .map_err(ProtocolError::InvalidManifest)
+            .map_err(SupervisorError::Protocol)?;
         let program = manifest
             .entrypoint_path(plugin_dir)
             .map_err(ProtocolError::InvalidManifest)
