@@ -349,4 +349,34 @@ mod tests {
             }))
         );
     }
+
+    #[test]
+    fn guarded_clipboard_rejects_without_grant() {
+        struct NeverClipboard;
+        impl ClipboardProvider for NeverClipboard {
+            fn id(&self) -> &'static str {
+                "never"
+            }
+            fn read_image(&self) -> Result<Option<super::super::core::PixelBuffer>, PlatformError> {
+                panic!("provider must not be reached")
+            }
+            fn write_image(
+                &self,
+                _: &super::super::core::PixelBuffer,
+            ) -> Result<(), PlatformError> {
+                panic!("provider must not be reached")
+            }
+            fn write_text(&self, _: &str) -> Result<(), PlatformError> {
+                panic!("provider must not be reached")
+            }
+        }
+        let guarded = GuardedClipboard {
+            inner: Box::new(NeverClipboard),
+            grant: CapabilityGrant::allow([]),
+        };
+        assert_eq!(
+            guarded.write_text("test"),
+            Err(PlatformError::PermissionDenied(Capability::Clipboard))
+        );
+    }
 }
