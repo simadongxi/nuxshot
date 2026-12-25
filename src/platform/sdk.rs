@@ -3,7 +3,8 @@
 //! Provider-facing SDK traits.
 
 use super::core::{
-    CaptureRequest, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError, UserPaths,
+    CaptureRequest, CapturedFrame, DisplayInfo, PixelBuffer, PlatformError, ShortcutBinding,
+    UserPaths,
 };
 use std::{path::Path, time::Duration};
 
@@ -19,7 +20,7 @@ pub trait ClipboardProvider: Send + Sync {
 }
 pub trait ShortcutProvider: Send + Sync {
     fn id(&self) -> &'static str;
-    fn register(&self, shortcut: &str, action: &str) -> Result<(), PlatformError>;
+    fn register(&self, bindings: &[ShortcutBinding]) -> Result<(), PlatformError>;
 }
 pub trait DesktopServices: Send + Sync {
     fn paths(&self) -> Result<UserPaths, PlatformError>;

@@ -63,7 +63,14 @@ fn start_worker(host: &HostChannel, initial: Settings) {
             if connection.is_none() {
                 connection = Some(connect()?);
             }
-            shortcuts::apply(connection.as_ref().unwrap(), settings)
+            let provider = crate::platform::linux_shortcuts::KdeGlobalShortcuts::new(
+                connection.as_ref().unwrap().clone(),
+            );
+            let bindings = shortcuts::bindings(settings)?;
+            use crate::platform::sdk::ShortcutProvider;
+            provider
+                .register(&bindings)
+                .map_err(|error| anyhow::anyhow!(error.to_string()))
         };
         let mut report = |settings: &Settings| match apply(settings) {
             Ok(()) => String::new(),

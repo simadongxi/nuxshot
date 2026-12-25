@@ -88,6 +88,13 @@ pub struct CapturedFrame {
     pub source: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutBinding {
+    pub id: String,
+    pub accelerator: String,
+    pub action: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum Capability {
     ScreenCapture,

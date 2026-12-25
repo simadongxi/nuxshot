@@ -10,6 +10,7 @@ pub mod host;
 mod linux;
 pub mod linux_desktop;
 pub mod linux_legacy;
+pub mod linux_shortcuts;
 pub mod plugins;
 pub mod sdk;
 
