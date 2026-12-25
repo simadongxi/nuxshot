@@ -88,8 +88,8 @@ async function save() {
       draft.set(result.settings);
       message.set("设置已保存");
     }
-  } catch (e) {
-    message.set((e as Error).message);
+  } catch (error: unknown) {
+    message.set(error instanceof Error ? error.message : String(error));
   } finally {
     saving.set(false);
   }
@@ -145,6 +145,11 @@ function Choice(props: {
       <View class="flex-row rounded-xl bg-[#f4f5fa] p-1">
         {props.options.map((value, i) => (
           <Button
+            accessibilityLabel={
+              props.title +
+              ": " +
+              (props.labels?.[i] ?? String(value) + (props.unit ?? ""))
+            }
             class={chip + (prefs()[props.field] === value ? " " + active : "")}
             onPress={() => change(props.field, value)}
           >
