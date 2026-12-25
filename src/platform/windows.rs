@@ -76,10 +76,43 @@ impl ClipboardProvider for WindowsClipboard {
         "windows-clipboard"
     }
     fn read_image(&self) -> Result<Option<PixelBuffer>, PlatformError> {
-        Err(PlatformError::Unsupported("Windows image clipboard read"))
+        let file =
+            NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        let path = file
+            .path()
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        powershell(&format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; if ([Windows.Forms.Clipboard]::ContainsImage()) {{ [Windows.Forms.Clipboard]::GetImage().Save(\"{path}\",[Drawing.Imaging.ImageFormat]::Png) }}"
+        ))?;
+        if file
+            .path()
+            .metadata()
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
+            == 0
+        {
+            return Ok(None);
+        }
+        Ok(Some(frame(file.path(), "windows/clipboard")?.pixels))
     }
-    fn write_image(&self, _: &PixelBuffer) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported("Windows image clipboard write"))
+    fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError> {
+        let file =
+            NamedTempFile::new().map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        let image = Image::from_bytes(image.width as i32, image.height as i32, &image.rgba)
+            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        image
+            .save(file.path())
+            .map_err(|error| PlatformError::Unavailable(error.to_string()))?;
+        let path = file
+            .path()
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        powershell(&format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img=[Drawing.Image]::FromFile(\"{path}\"); [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+        ))
     }
     fn write_text(&self, value: &str) -> Result<(), PlatformError> {
         let encoded = value.replace('`', "``").replace('"', "`\"");
