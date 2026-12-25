@@ -1,9 +1,8 @@
 //! xdg-desktop-portal Screenshot provider.
 //!
-//! The provider intentionally implements only the portal's desktop screenshot
-//! primitive first. Window and region selection remain explicit capabilities
-//! and continue through the compatibility provider until their portal UX is
-//! modelled rather than silently falling back.
+//! The portal owns compositor-sensitive selection. Desktop captures are
+//! non-interactive; window and region requests explicitly enter the portal's
+//! interactive chooser instead of inspecting compositor surfaces in-process.
 
 use super::{
     core::{
