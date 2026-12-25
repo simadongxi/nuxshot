@@ -8,6 +8,7 @@ use super::{
         SessionKind,
     },
     linux_legacy::LegacyLinuxCapture,
+    linux_portal::PortalCapture,
     plugins::CapabilityGrant,
     sdk::{CaptureProvider, ClipboardProvider, DesktopServices, ShortcutProvider},
 };
@@ -28,6 +29,22 @@ pub struct CaptureService {
 }
 
 impl CaptureService {
+    pub fn linux() -> Self {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && let Ok(provider) = PortalCapture::connect()
+        {
+            return Self {
+                provider: Box::new(provider),
+                grant: CapabilityGrant::allow([Capability::ScreenCapture]),
+                selection: BackendSelection {
+                    id: "linux-portal",
+                    reason: "Wayland portal is available",
+                },
+            };
+        }
+        Self::legacy_linux()
+    }
+
     pub fn legacy_linux() -> Self {
         Self {
             provider: Box::new(LegacyLinuxCapture),

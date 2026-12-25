@@ -17,6 +17,7 @@ pub trait ClipboardProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn read_image(&self) -> Result<Option<PixelBuffer>, PlatformError>;
     fn write_image(&self, image: &PixelBuffer) -> Result<(), PlatformError>;
+    fn write_text(&self, value: &str) -> Result<(), PlatformError>;
 }
 pub trait ShortcutProvider: Send + Sync {
     fn id(&self) -> &'static str;

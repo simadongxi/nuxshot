@@ -23,7 +23,7 @@ pub fn current_status(tray: bool) -> Value {
         env::var("XDG_SESSION_TYPE").ok().as_deref(),
     );
     let (session_name, capture) = match session {
-        SessionKind::Wayland => ("Wayland", "KWin ScreenShot2 / Spectacle 回退"),
+        SessionKind::Wayland => ("Wayland", "xdg-desktop-portal（首选）/ legacy 回退"),
         SessionKind::X11 => ("X11", "X11 桌面 / KWin 窗口截图"),
         SessionKind::Unknown => ("未知会话", "自动探测"),
     };

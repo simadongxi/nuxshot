@@ -190,7 +190,7 @@ fn capture_ui(screens: &[Screen], initial: Option<Image>) -> Result<()> {
 }
 
 fn contract_fullscreen() -> Result<Image> {
-    let runtime = platform::host::CaptureService::legacy_linux();
+    let runtime = platform::host::CaptureService::linux();
     let frame = runtime
         .capture(platform::core::CaptureRequest {
             target: platform::core::CaptureTarget::Desktop,

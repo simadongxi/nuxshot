@@ -8,10 +8,16 @@ pub mod contracts;
 pub mod core;
 pub mod host;
 mod linux;
+pub mod linux_clipboard;
 pub mod linux_desktop;
 pub mod linux_legacy;
+pub mod linux_portal;
 pub mod linux_shortcuts;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod plugins;
 pub mod sdk;
+#[cfg(windows)]
+pub mod windows;
 
 pub use linux::current_status;

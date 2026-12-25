@@ -4,6 +4,7 @@
 
 use super::core::Capability;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -54,6 +55,115 @@ pub enum ManifestError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapabilityGrant {
     granted: BTreeSet<Capability>,
+}
+
+pub const PROTOCOL_VERSION: u16 = 1;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PluginMessage {
+    Hello {
+        protocol: u16,
+        manifest: PluginManifest,
+    },
+    Call {
+        id: u64,
+        capability: String,
+        method: String,
+        payload: Value,
+    },
+    Result {
+        id: u64,
+        payload: Value,
+    },
+    Error {
+        id: Option<u64>,
+        code: String,
+        message: String,
+    },
+    Shutdown,
+}
+
+pub fn validate_hello(message: &PluginMessage) -> Result<&PluginManifest, ProtocolError> {
+    let PluginMessage::Hello { protocol, manifest } = message else {
+        return Err(ProtocolError::ExpectedHello);
+    };
+    if *protocol != PROTOCOL_VERSION {
+        return Err(ProtocolError::VersionMismatch(*protocol));
+    }
+    manifest
+        .validate()
+        .map_err(ProtocolError::InvalidManifest)?;
+    Ok(manifest)
+}
+
+pub fn authorize_call(
+    grant: &CapabilityGrant,
+    message: &PluginMessage,
+) -> Result<(), ProtocolError> {
+    let PluginMessage::Call { capability, .. } = message else {
+        return Err(ProtocolError::ExpectedCall);
+    };
+    let capability = parse_capability(capability)
+        .ok_or_else(|| ProtocolError::UnknownCapability(capability.clone()))?;
+    if grant.allows(capability) {
+        Ok(())
+    } else {
+        Err(ProtocolError::Denied(capability))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PluginSession {
+    manifest: PluginManifest,
+    grant: CapabilityGrant,
+    closed: bool,
+}
+
+impl PluginSession {
+    pub fn handshake(
+        message: &PluginMessage,
+        allowed: impl IntoIterator<Item = Capability>,
+    ) -> Result<Self, ProtocolError> {
+        let manifest = validate_hello(message)?.clone();
+        Ok(Self {
+            grant: CapabilityGrant::least_privilege(&manifest, allowed),
+            manifest,
+            closed: false,
+        })
+    }
+
+    pub fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    pub fn grant(&self) -> &CapabilityGrant {
+        &self.grant
+    }
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    pub fn authorize(&mut self, message: &PluginMessage) -> Result<(), ProtocolError> {
+        if self.closed {
+            return Err(ProtocolError::Closed);
+        }
+        if matches!(message, PluginMessage::Shutdown) {
+            self.closed = true;
+            return Ok(());
+        }
+        authorize_call(&self.grant, message)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProtocolError {
+    ExpectedHello,
+    ExpectedCall,
+    VersionMismatch(u16),
+    InvalidManifest(ManifestError),
+    UnknownCapability(String),
+    Denied(Capability),
+    Closed,
 }
 impl CapabilityGrant {
     pub fn allow(capabilities: impl IntoIterator<Item = Capability>) -> Self {
@@ -125,6 +235,62 @@ mod tests {
         assert_eq!(
             manifest(&["camera"]).validate().unwrap_err(),
             ManifestError::UnknownCapability("camera".into())
+        );
+    }
+
+    #[test]
+    fn protocol_round_trip_and_capability_gate() {
+        let manifest = manifest(&["screen-capture"]);
+        let hello = PluginMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            manifest,
+        };
+        let encoded = serde_json::to_string(&hello).unwrap();
+        let decoded: PluginMessage = serde_json::from_str(&encoded).unwrap();
+        let manifest = validate_hello(&decoded).unwrap();
+        let grant = CapabilityGrant::least_privilege(manifest, [Capability::ScreenCapture]);
+        let call = PluginMessage::Call {
+            id: 7,
+            capability: "screen-capture".into(),
+            method: "capture".into(),
+            payload: Value::Null,
+        };
+        assert!(authorize_call(&grant, &call).is_ok());
+    }
+
+    #[test]
+    fn protocol_denies_ungranted_call() {
+        let grant = CapabilityGrant::allow([]);
+        let call = PluginMessage::Call {
+            id: 7,
+            capability: "screen-capture".into(),
+            method: "capture".into(),
+            payload: Value::Null,
+        };
+        assert_eq!(
+            authorize_call(&grant, &call),
+            Err(ProtocolError::Denied(Capability::ScreenCapture))
+        );
+    }
+
+    #[test]
+    fn session_lifecycle_closes_explicitly() {
+        let hello = PluginMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            manifest: manifest(&["screen-capture"]),
+        };
+        let mut session = PluginSession::handshake(&hello, [Capability::ScreenCapture]).unwrap();
+        assert!(!session.is_closed());
+        session.authorize(&PluginMessage::Shutdown).unwrap();
+        assert!(session.is_closed());
+        assert_eq!(
+            session.authorize(&PluginMessage::Call {
+                id: 1,
+                capability: "screen-capture".into(),
+                method: "capture".into(),
+                payload: Value::Null
+            }),
+            Err(ProtocolError::Closed)
         );
     }
 }

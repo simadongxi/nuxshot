@@ -1,10 +1,15 @@
-use crate::{capture, graphics::Image, platform::sdk::DesktopServices};
+use crate::{
+    graphics::Image,
+    platform::{
+        linux_clipboard::LinuxClipboard,
+        sdk::{ClipboardProvider, DesktopServices},
+    },
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{CStr, c_void},
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::SystemTime,
 };
 use tempfile::{Builder, NamedTempFile};
@@ -48,28 +53,18 @@ pub fn png(image: &Image) -> Result<NamedTempFile> {
     image.save(file.path())?;
     Ok(file)
 }
-fn clipboard(mime: &str, source: Stdio) -> Result<()> {
-    let mut cmd = if capture::x11() {
-        let mut c = Command::new("xclip");
-        c.args(["-selection", "clipboard", "-t", mime]);
-        c
-    } else {
-        let mut c = Command::new("wl-copy");
-        c.args(["--type", mime]);
-        c
-    };
-    ensure!(
-        cmd.stdin(source)
-            .status()
-            .context("需要 wl-clipboard 或 X11 的 xclip")?
-            .success(),
-        "无法复制到剪贴板"
-    );
-    Ok(())
-}
 pub fn copy(image: &Image) -> Result<()> {
-    let file = png(image)?;
-    clipboard("image/png", file.reopen()?.into())?;
+    let provider = LinuxClipboard;
+    provider
+        .write_image(
+            &crate::platform::core::PixelBuffer::new(
+                image.w as u32,
+                image.h as u32,
+                image.pixels().to_vec(),
+            )
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?,
+        )
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if crate::preferences::current().auto_save {
         save(image)?;
     }
@@ -77,33 +72,16 @@ pub fn copy(image: &Image) -> Result<()> {
 }
 pub fn text(value: &str) -> Result<()> {
     ensure!(!value.trim().is_empty(), "选区内未识别到文字");
-    let mut f = NamedTempFile::new()?;
-    f.write_all(value.as_bytes())?;
-    clipboard(
-        if capture::x11() {
-            "UTF8_STRING"
-        } else {
-            "text/plain;charset=utf-8"
-        },
-        f.reopen()?.into(),
-    )
+    LinuxClipboard
+        .write_text(value)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 pub fn paste() -> Result<Image> {
-    let f = NamedTempFile::new()?;
-    let mut cmd = if capture::x11() {
-        let mut c = Command::new("xclip");
-        c.args(["-selection", "clipboard", "-t", "image/png", "-o"]);
-        c
-    } else {
-        let mut c = Command::new("wl-paste");
-        c.args(["-n", "--type", "image/png"]);
-        c
-    };
-    ensure!(
-        cmd.stdout(f.reopen()?).status()?.success(),
-        "剪贴板里没有 PNG 图像"
-    );
-    Image::load(f.path())
+    let pixels = LinuxClipboard
+        .read_image()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .context("剪贴板里没有 PNG 图像")?;
+    Image::from_bytes(pixels.width as i32, pixels.height as i32, &pixels.rgba)
 }
 pub fn ocr(image: &Image) -> Result<String> {
     let file = png(image)?;

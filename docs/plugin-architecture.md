@@ -394,12 +394,22 @@ The first implementation slices are now present in `src/platform/`:
   `full` command already runs through `CaptureService -> CaptureRequest ->
   PixelBuffer` before entering the editor/output path.
 - `linux_desktop.rs` adapts notifications, XDG picture paths and `xdg-open`.
+- `linux_clipboard.rs` adapts X11/Wayland image and text clipboard operations.
 - `linux_shortcuts.rs` adapts KGlobalAccel; settings become data-only
   `ShortcutBinding` values before reaching the provider.
+- `linux_portal.rs` implements the xdg-desktop-portal Screenshot request and
+  response lifecycle for desktop capture; the host selects it on Wayland when
+  the portal owns the session bus and otherwise uses legacy capture.
+- `plugins.rs` now includes a versioned JSON message protocol and a host-side
+  `PluginSession` lifecycle with capability authorization and shutdown.
 - `ui/App.tsx` uses a typed host API for save, directory selection and launch
   intents, keeping platform side effects in Rust.
+- `windows.rs` and `macos.rs` define explicit native provider boundaries and
+  typed unsupported errors; they do not claim native API implementation yet.
+- `.github/workflows/ci.yml` validates Linux build/test/TSX and target packaging
+  manifests on Windows/macOS; WiX and `.app` packaging manifests are checked in.
 
-The portal capture implementation, clipboard and tray providers, Windows/macOS
-providers, external plugin transport, CI matrix and packaging are still open.
-The legacy Linux provider remains deliberately visible as a compatibility
-backend until the portal contract and real desktop integration tests pass.
+The tray provider, native Windows/macOS API calls, external process transport,
+and real desktop integration tests remain open. The legacy Linux provider
+remains deliberately visible as a compatibility backend for window/area capture
+and for sessions where the portal is absent.
