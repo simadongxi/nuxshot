@@ -385,6 +385,9 @@ shared native UI shell and each desktop supplying only the APIs it owns.
 
 The first implementation slices are now present in `src/platform/`:
 
+- Rust 2024 module layout uses `src/platform.rs` plus explicit child paths; no
+  `mod.rs` files are used.
+
 - `core.rs` contains data-only requests, frames, capabilities and typed errors;
   `sdk.rs` contains provider traits; `host.rs` owns composition and capture
   capability checks; `plugins.rs` validates manifests and computes grants.
@@ -400,6 +403,8 @@ The first implementation slices are now present in `src/platform/`:
 - `linux_portal.rs` implements the xdg-desktop-portal Screenshot request and
   response lifecycle for desktop capture; the host selects it on Wayland when
   the portal owns the session bus and otherwise uses legacy capture.
+- `host::CaptureService::execute` is the business facade for desktop/display/
+  window/area capture, so command code no longer hand-builds provider requests.
 - `plugins.rs` now includes a versioned JSON message protocol and a host-side
   `PluginSession` lifecycle with capability authorization and shutdown.
 - `ui/App.tsx` uses a typed host API for save, directory selection and launch
