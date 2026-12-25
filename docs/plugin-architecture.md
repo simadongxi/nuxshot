@@ -383,17 +383,23 @@ shared native UI shell and each desktop supplying only the APIs it owns.
 
 ## Current implementation status
 
-The first contract slice is now present in `src/platform/`:
+The first implementation slices are now present in `src/platform/`:
 
-- `contracts.rs` defines data-only capture, clipboard, shortcut and desktop
-  service contracts plus `PlatformServices`.
+- `core.rs` contains data-only requests, frames, capabilities and typed errors;
+  `sdk.rs` contains provider traits; `host.rs` owns composition and capture
+  capability checks; `plugins.rs` validates manifests and computes grants.
 - `linux.rs` owns Linux session detection and backend status reporting.
 - `linux_legacy.rs` adapts the existing X11/KWin capture path to
-  `CaptureProvider`, including display, window, area and desktop requests.
-- `settings.rs` consumes the host-facing status instead of implementing session
-  detection itself.
+  `CaptureProvider`, including display, window, area and desktop requests. The
+  `full` command already runs through `CaptureService -> CaptureRequest ->
+  PixelBuffer` before entering the editor/output path.
+- `linux_desktop.rs` adapts notifications, XDG picture paths and `xdg-open`.
+- `linux_shortcuts.rs` adapts KGlobalAccel; settings become data-only
+  `ShortcutBinding` values before reaching the provider.
+- `ui/App.tsx` uses a typed host API for save, directory selection and launch
+  intents, keeping platform side effects in Rust.
 
-The remaining Linux services (clipboard, shortcuts, tray and notifications) are
-still being migrated behind the same host boundary. This keeps each change
-behavior-preserving while making the provider contracts compile-tested and
-ready for portal and native-platform implementations.
+The portal capture implementation, clipboard and tray providers, Windows/macOS
+providers, external plugin transport, CI matrix and packaging are still open.
+The legacy Linux provider remains deliberately visible as a compatibility
+backend until the portal contract and real desktop integration tests pass.
