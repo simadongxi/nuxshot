@@ -83,6 +83,12 @@ impl ShortcutProvider for GuardedShortcuts {
         }
         self.inner.register(bindings)
     }
+    fn unregister(&self) -> Result<(), PlatformError> {
+        if !self.grant.allows(Capability::GlobalShortcuts) {
+            return Err(PlatformError::PermissionDenied(Capability::GlobalShortcuts));
+        }
+        self.inner.unregister()
+    }
 }
 
 struct GuardedDesktop {

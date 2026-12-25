@@ -22,6 +22,9 @@ pub trait ClipboardProvider: Send + Sync {
 pub trait ShortcutProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn register(&self, bindings: &[ShortcutBinding]) -> Result<(), PlatformError>;
+    fn unregister(&self) -> Result<(), PlatformError> {
+        Ok(())
+    }
 }
 pub trait DesktopServices: Send + Sync {
     fn paths(&self) -> Result<UserPaths, PlatformError>;
