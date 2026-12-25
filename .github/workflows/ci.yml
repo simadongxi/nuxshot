@@ -28,7 +28,7 @@ jobs:
         run: |
           npm_config_cache="$RUNNER_TEMP/npm-cache" npx --yes --package typescript tsc --noEmit \
             --jsx preserve --skipLibCheck --moduleResolution bundler --module esnext --target es2020 \
-            tests/tsx-shim.d.ts ui/App.tsx ui/Preview.tsx
+            tests/tsx-shim.d.ts ui/model.ts ui/App.tsx ui/Preview.tsx
 
   manifests:
     name: Platform manifest (${{ matrix.os }})

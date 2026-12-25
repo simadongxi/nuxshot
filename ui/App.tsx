@@ -1,28 +1,14 @@
 import { host, Image, mount, Scroll, signal, Text, View } from "nsh";
 import { Button, ShortcutInput, Switch } from "nsh/base";
-
-type Preferences = {
-  directory: string;
-  notifications: boolean;
-  auto_save: boolean;
-  tray_capture: boolean;
-  delay: number;
-  magnifier: boolean;
-  snap: boolean;
-  decoration: boolean;
-  cursor: boolean;
-  ink: number;
-  weight: number;
-  opacity: number;
-  zoom: number;
-  language: string;
-  scroll_pause: number;
-  scroll_interval: number;
-};
-type Settings = { preferences: Preferences; shortcuts: string[] };
-type SaveResult = { settings: Settings; warning: string };
-type LaunchCommand =
-  "capture" | "delay" | "window" | "full" | "pin" | "pictures" | "kde";
+import {
+  acceptsSaveResult,
+  errorText,
+  type LaunchCommand,
+  type Preferences,
+  type SaveResult,
+  type Settings,
+  updatePreference,
+} from "./model";
 type HostApi = {
   save(settings: Settings): Promise<SaveResult>;
   chooseDirectory(): Promise<string | null>;
@@ -92,7 +78,7 @@ host.on("shortcuts", (value: unknown) => {
 });
 
 function change<K extends keyof Preferences>(key: K, value: Preferences[K]) {
-  draft.set({ ...draft(), preferences: { ...prefs(), [key]: value } });
+  draft.set(updatePreference(draft(), key, value));
   revision.set(revision() + 1);
   message.set("有未保存的修改");
 }
@@ -103,12 +89,12 @@ async function save() {
   try {
     const result = await api.save(submitted);
     warning.set(result.warning);
-    if (submittedRevision === revision()) {
+    if (acceptsSaveResult(submittedRevision, revision())) {
       draft.set(result.settings);
       message.set("设置已保存");
     }
   } catch (error: unknown) {
-    message.set(error instanceof Error ? error.message : String(error));
+    message.set(errorText(error));
   } finally {
     saving.set(false);
   }
@@ -121,7 +107,7 @@ function launch(command: LaunchCommand) {
   api
     .launch(command)
     .catch((error: unknown) =>
-      message.set(error instanceof Error ? error.message : String(error)),
+      message.set(errorText(error)),
     );
 }
 
