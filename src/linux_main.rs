@@ -1,4 +1,4 @@
-use crate::capture::{KWin, Screen, Target};
+use crate::capture::Screen;
 use crate::editor::Action;
 use crate::graphics::{Image, pt};
 use crate::window::{Event, Window};
@@ -8,7 +8,6 @@ use std::{
     env,
     fs::File,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -174,16 +173,20 @@ fn capture_ui(screens: &[Screen], initial: Option<Image>) -> Result<()> {
     }
 }
 
-fn contract_fullscreen() -> Result<Image> {
-    let runtime = platform::host::CaptureService::linux();
-    let frame = runtime
-        .execute(platform::host::CaptureAction::Desktop)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+fn contract_frame_image(frame: platform::core::CapturedFrame) -> Result<Image> {
     Image::from_bytes(
         frame.pixels.width as i32,
         frame.pixels.height as i32,
         &frame.pixels.rgba,
     )
+}
+
+fn contract_fullscreen() -> Result<Image> {
+    let runtime = platform::host::CaptureService::linux();
+    let frame = runtime
+        .execute(platform::host::CaptureAction::Desktop)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    contract_frame_image(frame)
 }
 
 fn run() -> Result<()> {
@@ -254,20 +257,13 @@ fn run() -> Result<()> {
                 output::copy(&image)
             }
         }
-        "window" => match KWin::connect().and_then(|k| k.grab(Target::Window)) {
-            Ok(img) => output::copy(&img),
-            Err(err) => {
-                eprintln!("{err:#}");
-                ensure!(
-                    Command::new("spectacle")
-                        .args(["-a", "-b", "-c", "-n"])
-                        .status()?
-                        .success(),
-                    "活动窗口截取失败"
-                );
-                Ok(())
-            }
-        },
+        "window" => {
+            let runtime = platform::host::CaptureService::linux();
+            let frame = runtime
+                .execute(platform::host::CaptureAction::Window("active".into()))
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            output::copy(&contract_frame_image(frame)?)
+        }
         "pin" | "pin-stdin" => {
             let (image, id, pos, scale) = if cmd == "pin-stdin" {
                 let x = path
