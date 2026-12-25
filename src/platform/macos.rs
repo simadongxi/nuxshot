@@ -232,6 +232,14 @@ impl ShortcutProvider for MacOsShortcuts {
             .extend_from_slice(bindings);
         Ok(())
     }
+
+    fn unregister(&self) -> Result<(), PlatformError> {
+        self.bindings
+            .lock()
+            .map_err(|_| PlatformError::Unavailable("shortcut lock poisoned".into()))?
+            .clear();
+        Ok(())
+    }
 }
 
 pub struct MacOsDesktop;

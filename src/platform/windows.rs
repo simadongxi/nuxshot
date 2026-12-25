@@ -168,6 +168,7 @@ impl ClipboardProvider for WindowsClipboard {
 #[cfg(windows)]
 unsafe extern "system" {
     fn RegisterHotKey(hwnd: *mut std::ffi::c_void, id: i32, modifiers: u32, vk: u32) -> i32;
+    fn UnregisterHotKey(hwnd: *mut std::ffi::c_void, id: i32) -> i32;
 }
 fn windows_hotkey(value: &str) -> Option<(u32, u32)> {
     let mut modifiers = 0;
@@ -234,6 +235,24 @@ impl ShortcutProvider for WindowsShortcuts {
         {
             let _ = bindings;
             Err(PlatformError::Unsupported("Windows only"))
+        }
+    }
+
+    fn unregister(&self) -> Result<(), PlatformError> {
+        #[cfg(windows)]
+        {
+            let mut ids = self
+                .ids
+                .lock()
+                .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
+            for id in ids.drain(..) {
+                unsafe { UnregisterHotKey(std::ptr::null_mut(), id) };
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(())
         }
     }
 }
