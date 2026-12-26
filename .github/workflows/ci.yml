@@ -25,7 +25,7 @@ jobs:
           sudo meson install -C "$RUNNER_TEMP/gtk4-layer-shell/build"
           # Ubuntu's zxing-cpp package does not expose the C API used by the
           # narrow Rust FFI boundary. Build the official C API explicitly.
-          git clone --depth=1 https://github.com/zxing-cpp/zxing-cpp.git "$RUNNER_TEMP/zxing-cpp"
+          git clone --recurse-submodules --shallow-submodules --depth=1 https://github.com/zxing-cpp/zxing-cpp.git "$RUNNER_TEMP/zxing-cpp"
           cmake -S "$RUNNER_TEMP/zxing-cpp" -B "$RUNNER_TEMP/zxing-cpp/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
             -DZXING_C_API=ON -DZXING_EXAMPLES=OFF -DZXING_UNIT_TESTS=OFF -DZXING_BLACKBOX_TESTS=OFF
