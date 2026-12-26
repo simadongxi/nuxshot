@@ -15,7 +15,7 @@ jobs:
       - name: Install Linux development libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgtk-4-dev libgraphene-1.0-dev libx11-dev libzxing3 libzxing-dev desktop-file-utils meson ninja-build libwayland-dev wayland-protocols gobject-introspection libgirepository1.0-dev valac
+          sudo apt-get install -y pkg-config libgtk-4-dev libgraphene-1.0-dev libx11-dev libfmt-dev desktop-file-utils meson ninja-build cmake libwayland-dev wayland-protocols gobject-introspection libgirepository1.0-dev valac
           # Ubuntu 24.04 ships GTK3 layer-shell, but not the GTK4 package.
           # Build the maintained GTK4 library so the FFI link is reproducible.
           git clone --depth=1 https://github.com/wmww/gtk4-layer-shell.git "$RUNNER_TEMP/gtk4-layer-shell"
@@ -23,6 +23,14 @@ jobs:
             -Dexamples=false -Dtests=false -Dsmoke-tests=false --prefix=/usr
           meson compile -C "$RUNNER_TEMP/gtk4-layer-shell/build"
           sudo meson install -C "$RUNNER_TEMP/gtk4-layer-shell/build"
+          # Ubuntu's zxing-cpp package does not expose the C API used by the
+          # narrow Rust FFI boundary. Build the official C API explicitly.
+          git clone --depth=1 https://github.com/zxing-cpp/zxing-cpp.git "$RUNNER_TEMP/zxing-cpp"
+          cmake -S "$RUNNER_TEMP/zxing-cpp" -B "$RUNNER_TEMP/zxing-cpp/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+            -DZXING_C_API=ON -DZXING_EXAMPLES=OFF -DZXING_UNIT_TESTS=OFF -DZXING_BLACKBOX_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/zxing-cpp/build" --parallel 2
+          sudo cmake --install "$RUNNER_TEMP/zxing-cpp/build"
           sudo ldconfig
       - name: Rust format
         run: cargo fmt --all -- --check
