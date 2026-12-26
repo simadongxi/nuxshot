@@ -15,7 +15,15 @@ jobs:
       - name: Install Linux development libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgtk-4-dev libgtk4-layer-shell-dev libgraphene-1.0-dev libx11-dev desktop-file-utils
+          sudo apt-get install -y pkg-config libgtk-4-dev libgraphene-1.0-dev libx11-dev desktop-file-utils meson ninja-build libwayland-dev wayland-protocols
+          # Ubuntu 24.04 ships GTK3 layer-shell, but not the GTK4 package.
+          # Build the maintained GTK4 library so the FFI link is reproducible.
+          git clone --depth=1 https://github.com/wmww/gtk4-layer-shell.git "$RUNNER_TEMP/gtk4-layer-shell"
+          meson setup "$RUNNER_TEMP/gtk4-layer-shell/build" "$RUNNER_TEMP/gtk4-layer-shell" \
+            -Dexamples=false -Dtests=false -Dsmoke-tests=false --prefix=/usr
+          meson compile -C "$RUNNER_TEMP/gtk4-layer-shell/build"
+          sudo meson install -C "$RUNNER_TEMP/gtk4-layer-shell/build"
+          sudo ldconfig
       - name: Rust format
         run: cargo fmt --all -- --check
       - name: Rust tests

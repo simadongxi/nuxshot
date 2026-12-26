@@ -57,9 +57,6 @@ fn main() {
 mod platform;
 
 #[cfg(not(target_os = "linux"))]
-use platform::sdk::{CaptureProvider, ClipboardProvider, ShortcutProvider, TrayProvider};
-
-#[cfg(not(target_os = "linux"))]
 fn main() {
     let command = std::env::args().nth(1).unwrap_or_else(|| "diagnose".into());
     if matches!(command.as_str(), "--version" | "-V") {

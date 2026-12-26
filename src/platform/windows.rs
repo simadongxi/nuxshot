@@ -10,7 +10,6 @@ use super::{
 use serde_json::Value;
 use std::{
     env,
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
@@ -289,8 +288,9 @@ while ([NuxShotHotkeys]::GetMessage([ref]$message, [IntPtr]::Zero, 0, 0) -gt 0) 
             .process
             .lock()
             .map_err(|_| PlatformError::Unavailable("hotkey lock poisoned".into()))?;
-        if let Some(previous) = process.replace(child) {
+        if let Some(mut previous) = process.replace(child) {
             let _ = previous.kill();
+            let _ = previous.wait();
         }
         Ok(())
     }

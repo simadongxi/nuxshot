@@ -22,7 +22,9 @@ use super::{
     linux_legacy::LegacyLinuxCapture, linux_portal::PortalCapture,
     linux_shortcuts::KdeGlobalShortcuts, linux_tray::StatusNotifierTray,
 };
-use std::{path::Path, sync::OnceLock};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
 #[cfg(target_os = "linux")]
 use zbus::blocking::Connection;
 
